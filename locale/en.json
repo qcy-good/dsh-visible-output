@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Output interleave",
+    "description": "Keeps the agent's reasoning visible while it works: a statement of judgment before acting, a short note between tool calls, and a visible conclusion at the end of every turn."
+  }
+}

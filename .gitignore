@@ -1,0 +1,11 @@
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+
+# 交接产物：快照与交接文档只留本机，不进远程仓库
+备份/
+交接文档.md
+
+# 排障用的临时脚本，不进仓库
+probes/

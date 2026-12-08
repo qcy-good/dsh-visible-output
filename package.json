@@ -1,0 +1,27 @@
+{
+  "name": "output-interleave",
+  "version": "0.2.1",
+  "type": "module",
+  "description": "Keeps the agent's reasoning visible while it works: it registers one global system-prompt section asking for interleaved status notes and a visible conclusion each turn. Subagents get no such section by default.",
+  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "prompt", "output-style", "reasoning"],
+  "license": "MIT",
+  "author": "qcy-good",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "selftest.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "icon": "./icon.svg",
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

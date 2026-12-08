@@ -1,0 +1,252 @@
+/**
+ * 判定逻辑自检（小项目规范第 125 条）。
+ *
+ * 本插件原先「产出是一段固定文案」，所以没有这个文件。现在它按组装上下文
+ * 决定注不注入（子代理拿空串），属于「按会话状态动态生成文案」——交接文档
+ * 第 8 节要求引入这类逻辑必须补自检，故有此文件。
+ *
+ * 只测纯函数：配置归一化、文案选择、子代理判定。不启动 Host、不发请求、
+ * 不读会话文件——任何机器上秒级跑完。
+ *
+ *   node selftest.mjs
+ *
+ * 红了就不要发版。每修一个判定类 bug，就往这里补一条用例，只增不减。
+ * 当前 23 条（v0.2.1 起规则 1 的「有取舍」边界也由断言守）。
+ */
+import assert from 'node:assert/strict';
+
+import {
+  DEFAULT_ORDER,
+  SECTION_NAME,
+  apply,
+  buildSectionText,
+  isSubagentAssembly,
+  resolveConfig,
+} from './index.js';
+
+let passed = 0;
+const failures = [];
+
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log('  PASS  ' + name);
+  } catch (error) {
+    failures.push({ name, message: error.message });
+    console.log('  FAIL  ' + name);
+  }
+}
+
+// ---------------------------------------------------------------- 配置归一化
+
+check('配置：全缺省时启用、中文、内置文案、order 10400', () => {
+  const c = resolveConfig(undefined);
+  assert.equal(c.enabled, true);
+  assert.equal(c.language, 'zh');
+  assert.equal(c.text, '');
+  assert.equal(c.subagentText, '');
+  assert.equal(c.order, DEFAULT_ORDER);
+});
+
+check('配置：null 与非法类型按缺省处理，不抛错', () => {
+  for (const input of [null, 42, 'x', true, []]) {
+    const c = resolveConfig(input);
+    assert.equal(c.enabled, true, `输入 ${JSON.stringify(input)}`);
+    assert.equal(c.language, 'zh');
+  }
+});
+
+check('配置：enabled 显式 false 时为 false', () => {
+  assert.equal(resolveConfig({ enabled: false }).enabled, false);
+  // 非布尔真值按 Boolean() 收，与旧行为一致。
+  assert.equal(resolveConfig({ enabled: 0 }).enabled, false);
+});
+
+check('配置：language 只认 zh/en，其它回退 zh', () => {
+  assert.equal(resolveConfig({ language: 'en' }).language, 'en');
+  assert.equal(resolveConfig({ language: 'zh' }).language, 'zh');
+  assert.equal(resolveConfig({ language: 'ja' }).language, 'zh');
+  assert.equal(resolveConfig({ language: null }).language, 'zh');
+});
+
+check('配置：order 非法时回退 10400，合法 0 要保留', () => {
+  assert.equal(resolveConfig({ order: 123 }).order, 123);
+  assert.equal(resolveConfig({ order: 0 }).order, 0);
+  assert.equal(resolveConfig({ order: -1 }).order, DEFAULT_ORDER);
+  assert.equal(resolveConfig({ order: NaN }).order, DEFAULT_ORDER);
+  assert.equal(resolveConfig({ order: Infinity }).order, DEFAULT_ORDER);
+  assert.equal(resolveConfig({ order: '9000' }).order, 9000);
+});
+
+check('配置：text / subagentText 非字符串当空串，字符串去首尾空白', () => {
+  assert.equal(resolveConfig({ text: '  hi  ' }).text, 'hi');
+  assert.equal(resolveConfig({ text: 123 }).text, '');
+  assert.equal(resolveConfig({ subagentText: ' x ' }).subagentText, 'x');
+  assert.equal(resolveConfig({ subagentText: null }).subagentText, '');
+});
+
+// ---------------------------------------------------------------- 文案选择
+
+check('文案：text 非空时完全替换内置文案', () => {
+  const c = resolveConfig({ text: '自定义' });
+  assert.equal(buildSectionText(c), '自定义');
+});
+
+check('文案：text 为空时按 language 取内置文案', () => {
+  const zh = buildSectionText(resolveConfig({ language: 'zh' }));
+  const en = buildSectionText(resolveConfig({ language: 'en' }));
+  assert.ok(zh.length > 0 && en.length > 0);
+  assert.notEqual(zh, en);
+  assert.ok(zh.includes('可见正文'), '中文文案应含「可见正文」');
+});
+
+check('文案：内置文案不含 {{ }}，否则 interpolate:false 之外的地方会被误解析', () => {
+  for (const language of ['zh', 'en']) {
+    const t = buildSectionText(resolveConfig({ language }));
+    assert.ok(!/\{\{/.test(t), `${language} 文案含 {{`);
+  }
+});
+
+check('文案：内置中文文案保持在性能预算内（<= 400 字符）', () => {
+  // 交接文档 7.1：每轮 system 段约 200~300 token。字符数是最直接的上界，
+  // 超了就该问「这段是不是每轮都得带」。
+  const t = buildSectionText(resolveConfig({ language: 'zh' }));
+  assert.ok(t.length <= 400, `实际 ${t.length} 字符`);
+});
+
+check('文案：规则 1 限定「有取舍」才先说，纯执行直接动手', () => {
+  // v0.2.1：规则 1 从「本轮第一次工具调用之前必说」收窄为「有取舍/要判断方向时才说」。
+  // 这是纯文案改动，但改错边界会退回「每轮都付一句前言」，故用锚点词守住。
+  const zh = buildSectionText(resolveConfig({ language: 'zh' }));
+  assert.ok(zh.includes('有取舍'), '中文规则 1 应含「有取舍」');
+  assert.ok(zh.includes('纯执行'), '中文规则 1 应含「纯执行」');
+  const en = buildSectionText(resolveConfig({ language: 'en' }));
+  assert.ok(en.includes('only when there is a choice'), '英文规则 1 应限定有取舍才先说');
+});
+
+// -------------------------------------------------------------- 子代理判定
+
+check('子代理：空上下文 / 无 agent / agent 为 null 都判否', () => {
+  assert.equal(isSubagentAssembly({}), false);
+  assert.equal(isSubagentAssembly({ scope: {} }), false);
+  assert.equal(isSubagentAssembly({ agent: null }), false);
+  assert.equal(isSubagentAssembly({ agent: 'x' }), false);
+  assert.equal(isSubagentAssembly(undefined), false);
+  assert.equal(isSubagentAssembly(null), false);
+});
+
+check('子代理：深度 0（顶层）判否', () => {
+  assert.equal(isSubagentAssembly({ agent: { options: {}, session: { header: {} } } }), false);
+  assert.equal(isSubagentAssembly({
+    agent: { options: { subagentDepth: 0 }, session: { header: { delegationDepth: 0 } } },
+  }), false);
+});
+
+check('子代理：运行时 options.subagentDepth >= 1 判是', () => {
+  assert.equal(isSubagentAssembly({ agent: { options: { subagentDepth: 1 } } }), true);
+  assert.equal(isSubagentAssembly({ agent: { options: { subagentDepth: 3 } } }), true);
+});
+
+check('子代理：持久化 session.header.delegationDepth >= 1 判是', () => {
+  // 恢复出来的子代理带新 options（深度可能为 0），只能靠 header 认。
+  assert.equal(isSubagentAssembly({
+    agent: { options: { subagentDepth: 0 }, session: { header: { delegationDepth: 2 } } },
+  }), true);
+});
+
+check('子代理：两处来源取较大值，非法值当 0', () => {
+  assert.equal(isSubagentAssembly({
+    agent: { options: { subagentDepth: -1 }, session: { header: { delegationDepth: 1 } } },
+  }), true);
+  assert.equal(isSubagentAssembly({
+    agent: { options: { subagentDepth: 1.5 }, session: { header: { delegationDepth: 0 } } },
+  }), false);
+  assert.equal(isSubagentAssembly({
+    agent: { options: { subagentDepth: '2' }, session: { header: { delegationDepth: NaN } } },
+  }), false);
+});
+
+check('子代理：agent 缺 session / options 时不抛错', () => {
+  assert.equal(isSubagentAssembly({ agent: {} }), false);
+  assert.equal(isSubagentAssembly({ agent: { session: {} } }), false);
+  assert.equal(isSubagentAssembly({ agent: { session: { header: null } } }), false);
+});
+
+// ------------------------------------------------------------------ 注册行为
+
+/** 最小 ctx 桩：记录注册到的 section，并立即执行 effect。 */
+function makeCtx() {
+  const registered = [];
+  return {
+    registered,
+    ctx: {
+      effect(fn) { fn(); },
+      systemPrompt: {
+        section(section) { registered.push(section); return () => {}; },
+      },
+    },
+  };
+}
+
+check('注册：enabled:false 时完全不注册 section', () => {
+  const { ctx, registered } = makeCtx();
+  apply(ctx, { enabled: false });
+  assert.equal(registered.length, 0);
+});
+
+check('注册：正常配置注册一个 section，名字与 order 正确', () => {
+  const { ctx, registered } = makeCtx();
+  apply(ctx, {});
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].name, SECTION_NAME);
+  assert.equal(registered[0].order, DEFAULT_ORDER);
+  assert.equal(registered[0].interpolate, false);
+});
+
+check('注册：text 与 subagentText 都为空时不注册（内置文案非空，故仍注册）', () => {
+  // 内置文案存在，所以 text 为空也注册；这条守的是「不会误判成空」。
+  const { ctx, registered } = makeCtx();
+  apply(ctx, { text: '', subagentText: '' });
+  assert.equal(registered.length, 1);
+});
+
+check('注册：text 是函数，按上下文返回人看的文案或子代理文案', () => {
+  const { ctx, registered } = makeCtx();
+  apply(ctx, { text: '给人看', subagentText: '给子代理看' });
+  const section = registered[0];
+  assert.equal(typeof section.text, 'function');
+  // 顶层
+  assert.equal(section.text({ agent: { options: {} } }), '给人看');
+  // 子代理
+  assert.equal(section.text({ agent: { options: { subagentDepth: 1 } } }), '给子代理看');
+});
+
+check('注册：子代理默认拿到空串（由 renderPrompt 整段丢弃，零 token）', () => {
+  const { ctx, registered } = makeCtx();
+  apply(ctx, {});
+  const text = registered[0].text;
+  assert.equal(text({ agent: { options: { subagentDepth: 1 } } }), '');
+  assert.ok(text({ agent: { options: {} } }).length > 0);
+});
+
+// -------------------------------------------------------------- 预算守门
+
+check('预算：子代理空串意味着 renderPrompt 的 filter 会丢掉整段', () => {
+  // 复刻 renderPrompt 的关键一步：空文本不进最终提示词。
+  const sections = [
+    { text: '前一段' },
+    { text: '' },
+    { text: '后一段' },
+  ];
+  const rendered = sections.map(s => s.text).filter(t => t.length > 0).join('\n\n');
+  assert.equal(rendered, '前一段\n\n后一段');
+});
+
+console.log('');
+if (failures.length > 0) {
+  console.log(`${failures.length} 条失败，${passed} 条通过：`);
+  for (const f of failures) console.log(`  - ${f.name}: ${f.message}`);
+  process.exit(1);
+}
+console.log(`全部通过（${passed} 条）。`);
