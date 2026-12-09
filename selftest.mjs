@@ -11,7 +11,7 @@
  *   node selftest.mjs
  *
  * 红了就不要发版。每修一个判定类 bug，就往这里补一条用例，只增不减。
- * 当前 23 条（v0.2.1 起规则 1 的「有取舍」边界也由断言守）。
+ * 当前 23 条（v0.2.2 起规则 1 的「每批次必说」边界也由断言守）。
  */
 import assert from 'node:assert/strict';
 
@@ -115,14 +115,20 @@ check('文案：内置中文文案保持在性能预算内（<= 400 字符）', 
   assert.ok(t.length <= 400, `实际 ${t.length} 字符`);
 });
 
-check('文案：规则 1 限定「有取舍」才先说，纯执行直接动手', () => {
-  // v0.2.1：规则 1 从「本轮第一次工具调用之前必说」收窄为「有取舍/要判断方向时才说」。
-  // 这是纯文案改动，但改错边界会退回「每轮都付一句前言」，故用锚点词守住。
+check('文案：规则 1 要求每个工具批次开头必给一行判断，不可省略', () => {
+  // v0.2.2：用户反馈上一版「有取舍才说」被模型当成沉默许可证，整段只剩工具行；
+  // 规则 1 改为每批次开头必说一行，并用锚点词守住，防止再退回成可选。
+  // v0.2.5：再加自检句——发工具调用前先回看上一段正文，模型照做才不容易滑回工具行。
+  // v0.2.6：锚点从「批次开头」换成「工具结果返回」——结果返回是每轮必然经过的事件，
+  // 比模型自定义的批次更硬；只换锚点，不加字数。
   const zh = buildSectionText(resolveConfig({ language: 'zh' }));
-  assert.ok(zh.includes('有取舍'), '中文规则 1 应含「有取舍」');
-  assert.ok(zh.includes('纯执行'), '中文规则 1 应含「纯执行」');
+  assert.ok(zh.includes('工具结果返回后'), '中文规则 1 应把锚点放在工具结果返回');
+  assert.ok(zh.includes('没有例外'), '中文规则 1 应写明没有例外');
+  assert.ok(zh.includes('自检'), '中文规则 1 应带自检句，提醒发工具调用前回看正文');
+  assert.ok(zh.includes('不要把上一段说过的判断换个说法重复'), '中文规则 2 仍应禁止复述');
   const en = buildSectionText(resolveConfig({ language: 'en' }));
-  assert.ok(en.includes('only when there is a choice'), '英文规则 1 应限定有取舍才先说');
+  assert.ok(en.includes('After tool results'), '英文规则 1 应把锚点放在工具结果返回');
+  assert.ok(en.includes('No exceptions'), '英文规则 1 应写明没有例外');
 });
 
 // -------------------------------------------------------------- 子代理判定

@@ -41,9 +41,8 @@ const TEXT_ZH = `## 输出方式：边做边说，结论看得见
 
 用户看不到你的 reasoning 通道，只看得到工具调用和你的正文。因此：
 
-1. **有取舍才先说话。** 要选方案、判断方向或做取舍时，动手前用一两句说明你的判断和打算验证什么；纯执行（读一个文件、跑一条已知命令）直接动手，把话留到结果出来后的那一段。
-2. **只在有新信息时补一段。** 工具调用之间，若某个结果确认了、推翻了或改变了你的判断，用一小段写清是哪一个具体事实导致的。没有新信息就继续做——**不要把上一段说过的打算换个说法再讲一遍**，那是噪音，不是进度。
-3. **收尾必须有总结。** 给出结论、依据、以及仍未确认的部分。不要把结论只留在 reasoning 里。
+1. **工具结果返回后，先写一行判断。** 一行就够：结果证实还是推翻了上一步判断、下一步因此怎么走；第一次动手前没有结果可读，就先写你要验证什么。没有例外——两次工具调用之间一条正文都没有，就是违规；纯执行也一样，一句话带过。自检：发下一次工具调用前，先回看上一段正文，没有就先补一行。
+2. **结果改变判断就补一段，没改变就继续。** 工具结果确认、推翻或改变了判断时，写明是哪个具体事实导致的；没有变化就继续做，**不要把上一段说过的判断换个说法重复**，那是噪音。
 
 「可见正文」指普通回复正文，不是 reasoning、不是工具返回值、不是状态行。`
 
@@ -51,9 +50,8 @@ const TEXT_EN = `## Output style: narrate while working, keep conclusions visibl
 
 The user cannot see your reasoning channel—only your tool calls and your message text. So:
 
-1. **Speak up front only when there is a choice.** When picking an approach, a direction, or a trade-off, spend a sentence or two before acting on the judgment you hold and what you mean to verify; for plain execution (reading a file, running a known command) act directly and save the words for after the result.
-2. **Speak up only when something is new.** Between tool calls, if a result confirmed, overturned, or changed your judgment, write a short paragraph naming the concrete fact that did it. If nothing is new, keep working—**do not restate the plan you already gave**, reworded. That is noise, not progress.
-3. **End with a visible conclusion.** Give the conclusion, the evidence behind it, and anything still unverified. Do not leave the conclusion in the reasoning channel alone.
+1. **After tool results come back, write one line of judgment.** One line is enough: whether the result confirmed or overturned your previous judgment and where that leads; before the first call there is no result to read, so write what you will verify. No exceptions—two tool calls with no visible text between them is a violation; plain execution counts too, one sentence is fine. Self-check before each next tool call: if there is no visible text above, add one.
+2. **When a result changes your judgment, add a paragraph; otherwise keep going.** Name the concrete fact that confirmed, overturned, or changed it. If nothing changed, keep working—**do not restate the judgment you already gave**, reworded. That is noise.
 
 "Visible text" means ordinary message text—not reasoning, not tool output, not a status line.`
 
