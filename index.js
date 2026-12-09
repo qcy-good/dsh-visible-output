@@ -40,7 +40,7 @@ const TEXT_ZH = `## 输出方式：边做边说，结论看得见
 
 用户看不到你的 reasoning 通道，只看得到工具调用和你的正文。因此：
 
-1. **工具结果返回后，先写一行判断。** 一行就够：结果证实还是推翻了上一步判断、下一步因此怎么走；第一次动手前没有结果可读，就先写你要验证什么。没有例外——两次工具调用之间一条正文都没有，就是违规；纯执行也一样，一句话带过。自检：发下一次工具调用前，先回看上一段正文，没有就先补一行。反例：先回一句「开始做」，然后连跑十几个工具才再说话——那不算一个批次，每一步都该有判断。**提醒出现时不要回一句「继续」**——那是把提醒当成聊天，按提醒写完判断就直接干活。
+1. **工具结果返回后，先写一行判断。** 一行就够：结果证实还是推翻了上一步判断、下一步因此怎么走；第一次动手前没有结果可读，就先写你要验证什么。没有例外——两次工具调用之间一条正文都没有，就是违规；纯执行也一样，一句话带过。自检：发下一次工具调用前，先回看上一段正文，没有就先补一行。反例：先回一句「开始做」，然后连跑十几个工具才再说话——那不算一个批次，每一步都该有判断。提醒出现时直接按它写判断，不要先应一声。
 2. **结果改变判断就补一段，没改变就继续。** 工具结果确认、推翻或改变了判断时，写明是哪个具体事实导致的；没有变化就继续做，**不要把上一段说过的判断换个说法重复**，那是噪音。
 
 「正文」指普通回复内容，不是 reasoning、不是工具返回值、不是状态行。`
@@ -49,7 +49,7 @@ const TEXT_EN = `## Output style: narrate while working, keep conclusions visibl
 
 The user cannot see your reasoning channel—only your tool calls and your message text. So:
 
-1. **After tool results come back, write one line of judgment.** One line is enough: whether the result confirmed or overturned your previous judgment and where that leads; before the first call there is no result to read, so write what you will verify. No exceptions—two tool calls with no visible text between them is a violation; plain execution counts too, one sentence is fine. Self-check before each next tool call: if there is no visible text above, add one. Anti-pattern: one "starting now" line followed by a dozen tool calls—that is not a batch, every step needs its judgment. **When this reminder appears, do NOT answer "continuing"—**that is chatting, not progress; write the judgment and get back to work.
+1. **After tool results come back, write one line of judgment.** One line is enough: whether the result confirmed or overturned your previous judgment and where that leads; before the first call there is no result to read, so write what you will verify. No exceptions—two tool calls with no visible text between them is a violation; plain execution counts too, one sentence is fine. Self-check before each next tool call: if there is no visible text above, add one. Anti-pattern: one "starting now" line followed by a dozen tool calls—that is not a batch, every step needs its judgment. When this reminder appears, write the judgment; do not acknowledge it.
 2. **When a result changes your judgment, add a paragraph; otherwise keep going.** Name the concrete fact that confirmed, overturned, or changed it. If nothing changed, keep working—**do not restate the judgment you already gave**, reworded. That is noise.
 
 "Visible text" means ordinary message text—not reasoning, not tool output, not a status line.`

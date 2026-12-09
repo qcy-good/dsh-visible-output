@@ -11,10 +11,12 @@
  *   node selftest.mjs
  *
  * 红了就不要发版。每修一个判定类 bug，就往这里补一条用例，只增不减。
- * 当前 37 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
- * 系统段，不再往会话投递消息——投递会以用户气泡形式迟到，用户已明确否决）。
+ * 当前 38 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
+ * 系统段，不再往会话投递消息——投递会以用户气泡形式迟到，用户已明确否决；v0.2.13
+ * 起 README 与注入文案由用例强制同步，防止再出漂移）。
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   DEFAULT_ORDER,
@@ -131,12 +133,24 @@ check('文案：规则 1 要求每个工具批次开头必给一行判断，不�
   assert.ok(zh.includes('工具结果返回后'), '中文规则 1 应把锚点放在工具结果返回');
   assert.ok(zh.includes('没有例外'), '中文规则 1 应写明没有例外');
   assert.ok(zh.includes('自检'), '中文规则 1 应带自检句，提醒发工具调用前回看正文');
-  assert.ok(zh.includes('反例'), '中文规则 1 应点名「先回一句开始做再连跑十几步」这个绕法');
+  assert.ok(zh.includes('提醒出现时直接按它写判断'), '中文规则 1 应写「直接按提醒写判断」');
+  assert.ok(!zh.includes('回一句「继续」'), '中文规则 1 不应再给「继续」这个词做回显目标');
   assert.ok(zh.includes('不要把上一段说过的判断换个说法重复'), '中文规则 2 仍应禁止复述');
   const en = buildSectionText(resolveConfig({ language: 'en' }));
   assert.ok(en.includes('After tool results'), '英文规则 1 应把锚点放在工具结果返回');
   assert.ok(en.includes('No exceptions'), '英文规则 1 应写明没有例外');
   assert.ok(en.includes('Anti-pattern'), '英文规则 1 应写明反例');
+});
+
+check('文案：README 与注入文案同步（防漂移）', () => {
+  // v0.2.13：这句曾只活在 index.js，README 漏了它，用户按 README 判断时以为没有。
+  // 以后两边必须同时出现；任何一边改了另一边没改，这里会红。
+  const zh = buildSectionText(resolveConfig({ language: 'zh' }));
+  const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+  assert.ok(zh.includes('提醒出现时直接按它写判断'), '注入文案应包含「直接按提醒写判断」');
+  assert.ok(readme.includes('提醒出现时直接按它写判断'), 'README 应包含同一句');
+  assert.ok(!zh.includes('回一句「继续」'), '注入文案不应再给「继续」做回显目标');
+  assert.ok(!readme.includes('回一句「继续」'), 'README 不应再给「继续」做回显目标');
 });
 
 // -------------------------------------------------------------- 可见正文台账

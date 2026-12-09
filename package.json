@@ -1,6 +1,6 @@
 {
   "name": "visible-output",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "type": "module",
   "description": "让 agent 边做边说、结论看得见：注册一节全局系统提示词，要求每个工具结果返回后先给判断、工具之间给阶段性结论、每轮收尾给可见总结。子代理默认不注入这一节。",
   "keywords": [
