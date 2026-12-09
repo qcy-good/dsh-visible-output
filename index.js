@@ -41,7 +41,7 @@ const TEXT_ZH = `## 输出方式：边做边说，结论看得见
 
 用户看不到你的 reasoning 通道，只看得到工具调用和你的正文。因此：
 
-1. **工具结果返回后，先写一行判断。** 一行就够：结果证实还是推翻了上一步判断、下一步因此怎么走；第一次动手前没有结果可读，就先写你要验证什么。没有例外——两次工具调用之间一条正文都没有，就是违规；纯执行也一样，一句话带过。自检：发下一次工具调用前，先回看上一段正文，没有就先补一行。
+1. **工具结果返回后，先写一行判断。** 一行就够：结果证实还是推翻了上一步判断、下一步因此怎么走；第一次动手前没有结果可读，就先写你要验证什么。没有例外——两次工具调用之间一条正文都没有，就是违规；纯执行也一样，一句话带过。自检：发下一次工具调用前，先回看上一段正文，没有就先补一行。反例：先回一句「开始做」，然后连跑十几个工具才再说话——那不算一个批次，每一步都该有判断。
 2. **结果改变判断就补一段，没改变就继续。** 工具结果确认、推翻或改变了判断时，写明是哪个具体事实导致的；没有变化就继续做，**不要把上一段说过的判断换个说法重复**，那是噪音。
 
 「可见正文」指普通回复正文，不是 reasoning、不是工具返回值、不是状态行。`
@@ -50,7 +50,7 @@ const TEXT_EN = `## Output style: narrate while working, keep conclusions visibl
 
 The user cannot see your reasoning channel—only your tool calls and your message text. So:
 
-1. **After tool results come back, write one line of judgment.** One line is enough: whether the result confirmed or overturned your previous judgment and where that leads; before the first call there is no result to read, so write what you will verify. No exceptions—two tool calls with no visible text between them is a violation; plain execution counts too, one sentence is fine. Self-check before each next tool call: if there is no visible text above, add one.
+1. **After tool results come back, write one line of judgment.** One line is enough: whether the result confirmed or overturned your previous judgment and where that leads; before the first call there is no result to read, so write what you will verify. No exceptions—two tool calls with no visible text between them is a violation; plain execution counts too, one sentence is fine. Self-check before each next tool call: if there is no visible text above, add one. Anti-pattern: one "starting now" line followed by a dozen tool calls—that is not a batch, every step needs its judgment.
 2. **When a result changes your judgment, add a paragraph; otherwise keep going.** Name the concrete fact that confirmed, overturned, or changed it. If nothing changed, keep working—**do not restate the judgment you already gave**, reworded. That is noise.
 
 "Visible text" means ordinary message text—not reasoning, not tool output, not a status line.`
@@ -90,6 +90,83 @@ export function buildSectionText(config) {
   return config.language === 'en' ? TEXT_EN : TEXT_ZH
 }
 
+/** 连续无正文的工具步到几步就在下一次提示词里点名。2 步足够判定，不至于把偶发当违规。 */
+export const VIOLATION_STREAK = 2
+
+/**
+ * 违规提醒。只在台账确认「连续 ≥ 2 步工具结果返回后没有正文」时才返回非空，
+ * 正常轮次不出现——否则提醒会变成每轮都带的噪音，被模型当背景。
+ * @param {number} streak - 连续无正文步数。
+ * @param {'zh'|'en'} language - 文案语言。
+ * @returns {string}
+ */
+export function reminderFor(streak, language) {
+  if (!Number.isSafeInteger(streak) || streak < VIOLATION_STREAK) return ''
+  return language === 'en'
+    ? `**Note: the last ${streak} tool results came back with no visible text — that is a rule 1 violation. Your next output must be a judgment line; write it before calling a tool again.**`
+    : `**注意：刚才连续 ${streak} 次工具结果返回后都没有可见正文——这是规则 1 的违规。下一条输出必须是判断句，写完再调工具。**`
+}
+
+/**
+ * 把提醒拼到 section 文本末尾；空提醒原样返回。
+ * @param {string} base - 正常文案。
+ * @param {number} streak - 当前会话连续无正文步数。
+ * @param {'zh'|'en'} language - 文案语言。
+ * @returns {string}
+ */
+export function textWithReminder(base, streak, language) {
+  const note = reminderFor(streak, language)
+  return note === '' ? base : base + '\n\n' + note
+}
+
+/**
+ * 可见正文台账：按会话记「连续多少步的 assistant 消息只有工具调用、没有正文」。
+ *
+ * 为什么放在模块级工厂：与 turn-cost-footer 同样的教训——闭包里的逻辑从外部测不到，
+ * 只能靠复刻算法当测试，那等于没测。这里只做纯计算，事件形态由 apply 的订阅喂进来。
+ * 事件形态来自会话日志实测：`assistant/message` 的 `data.message.content` 是部件数组，
+ * 部件 `type` 为 `reasoning` / `text` / `tool-call` 之一。
+ * @returns {{noteMessage: (sessionId: string, step: number, content: unknown) => void, newTurn: (sessionId: string) => void, streak: (sessionId: string) => number, forget: (sessionId: string) => void}}
+ */
+export function createVisibleLedger() {
+  /** sessionId -> 连续无正文步数 */
+  const streaks = new Map()
+  /** sessionId -> 最近计入的 step（同一 step 的重试消息只算一次） */
+  const lastSteps = new Map()
+  const clear = key => {
+    streaks.delete(key)
+    lastSteps.delete(key)
+  }
+  return {
+    noteMessage(sessionId, step, content) {
+      const key = String(sessionId || '')
+      if (key === '') return
+      const parts = Array.isArray(content) ? content : []
+      const hasText = parts.some(
+        part => part && part.type === 'text' && typeof part.text === 'string' && part.text.trim() !== '',
+      )
+      if (hasText) {
+        clear(key)
+        return
+      }
+      const hasTool = parts.some(part => part && part.type === 'tool-call')
+      if (!hasTool) return
+      if (lastSteps.get(key) === step) return
+      lastSteps.set(key, step)
+      streaks.set(key, (streaks.get(key) || 0) + 1)
+    },
+    newTurn(sessionId) {
+      clear(String(sessionId || ''))
+    },
+    streak(sessionId) {
+      return streaks.get(String(sessionId || '')) || 0
+    },
+    forget(sessionId) {
+      clear(String(sessionId || ''))
+    },
+  }
+}
+
 /**
  * 判断一次提示词组装是否属于子代理。
  *
@@ -123,7 +200,35 @@ export function apply(ctx, rawConfig) {
   const text = buildSectionText(config)
   if (text === '' && config.subagentText === '') return
   // 按组装上下文取文本：子代理拿到 subagentText（默认空串，被 renderPrompt 丢弃）。
-  const textFor = context => (isSubagentAssembly(context) ? config.subagentText : text)
+  /**
+   * 只订阅、不改历史：事件用于累计「连续无正文」的步数，提醒在下一次组装 section
+   * 时注入。assistant/message 的 content 是部件数组，text 部件为空就说明这一步没写字。
+   */
+  const ledger = createVisibleLedger()
+  ctx.on('session/event', (session, event) => {
+    const sid = session && session.id
+    if (!sid || !event) return
+    // 子代理的步骤不计：它们的读者是父代理，且我们的 section 默认不给它们文案。
+    if (session.header && session.header.origin === 'subagent') return
+    if (event.type === 'user/message') {
+      ledger.newTurn(sid)
+      return
+    }
+    if (event.type === 'assistant/message') {
+      const data = event.data || {}
+      const message = data.message || {}
+      ledger.noteMessage(sid, data.step, message.content)
+      return
+    }
+    if (event.type === 'session/disposed') ledger.forget(sid)
+  })
+
+  const textFor = context => {
+    if (isSubagentAssembly(context)) return config.subagentText
+    const agent = context && context.agent
+    const sid = agent && agent.session && agent.session.id
+    return textWithReminder(text, sid ? ledger.streak(sid) : 0, config.language)
+  }
   ctx.effect(
     () =>
       ctx.systemPrompt.section({
