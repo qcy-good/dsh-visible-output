@@ -1,4 +1,4 @@
-# output-interleave · CHANGELOG
+# visible-output · CHANGELOG
 
 逐版本记录：改了什么、为什么。接手读 `交接文档.md`；本文件只记历史，不记当前形态。
 

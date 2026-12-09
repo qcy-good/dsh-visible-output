@@ -1,4 +1,4 @@
-# output-interleave（输出方式）
+# visible-output（输出方式）
 
 让 agent 边做边说，而不是把过程只留在思考通道里。
 
