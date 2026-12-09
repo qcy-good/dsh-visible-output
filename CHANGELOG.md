@@ -98,3 +98,10 @@
 - `reminderTarget(streak)`：streak ≥ 3 时返回 `'next-step'`，否则 `'system'`；写入端从 `inbox.prepend('next-turn', …)` 改为 `'next-step'`。
 - 投递去重不变：同一轮违规只投一次，出现正文或新用户消息即清。`selftest.mjs` 仍 39 条（断言目标改为 `next-step`）。
 - 验证：`node --check`、selftest 39 条、容器 `check-all` 8 组、快照 `_13`。
+
+## v0.2.11（未发版）
+
+- 提醒回到「只追加在系统段」：删除 v0.2.8–v0.2.10 的 `next-turn` / `next-step` 投递、`delivered` 去重与 `reminderMessage` / `reminderTarget` / `SOURCE_KIND` / `SUMMARY_MAX_CHARS`；`reminderFor` 阈值 2，`textFor` 只做 `textWithReminder`（用户 m04452 定案）。
+- 删除 `## 通道分工` 段：它描述的是投递机制，机制撤回后留着只会误导模型。
+- `selftest.mjs` 39 → 37 条：删掉 source 形状断言，新增「提醒只追加、不投递」负向断言；`node --check` 通过。
+- 验证：selftest 37 条全绿、容器 `check-all` 8 组全绿、快照 `_14`。

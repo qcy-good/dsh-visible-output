@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 判定逻辑自检（小项目规范第 125 条）。
  *
  * 本插件原先「产出是一段固定文案」，所以没有这个文件。现在它按组装上下文
@@ -11,16 +11,14 @@
  *   node selftest.mjs
  *
  * 红了就不要发版。每修一个判定类 bug，就往这里补一条用例，只增不减。
- * 当前 35 条（v0.2.7 起「连续无正文」台账与违规提醒也由断言守；v0.2.8 起 next-turn
- * 提醒的 source 形状也由断言守——写错 source 会让宿主整轮持久化失败，插件自己 catch 不住）。
+ * 当前 31 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
+ * 系统段，不再往会话投递消息——投递会以用户气泡形式迟到，用户已明确否决）。
  */
 import assert from 'node:assert/strict';
 
 import {
   DEFAULT_ORDER,
   SECTION_NAME,
-  SOURCE_KIND,
-  SUMMARY_MAX_CHARS,
   VIOLATION_STREAK,
   apply,
   buildSectionText,
@@ -28,7 +26,6 @@ import {
   hasVisibleText,
   isSubagentAssembly,
   reminderFor,
-  reminderMessage,
   resolveConfig,
   textWithReminder,
 } from './index.js';
@@ -117,7 +114,7 @@ check('文案：内置文案不含 {{ }}，否则 interpolate:false 之外的地
   }
 });
 
-check('文案：内置中文文案保持在性能预算内（<= 700 字符，含通道分工）', () => {
+check('文案：内置中文文案保持在性能预算内（<= 700 字符）', () => {
   // 交接文档 7.1：每轮 system 段约 200~300 token。字符数是最直接的上界，
   // 超了就该问「这段是不是每轮都得带」。
   const t = buildSectionText(resolveConfig({ language: 'zh' }));
@@ -338,34 +335,9 @@ check('注册：子代理默认拿到空串（由 renderPrompt 整段丢弃，�
   assert.ok(text({ agent: { options: {} } }).length > 0);
 });
 
-// ------------------------------------------------------- 下一步消息（next-step）投递
+// ------------------------------------------------ 提醒只在系统段（不投递会话）
 
-check('投递：消息 source 是合法的生产者 kind，绝不是裸 plugin（2026-12-09 事故）', () => {
-  const message = reminderMessage(3, 'zh');
-  assert.equal(message.role, 'user');
-  assert.equal(message.source.kind, SOURCE_KIND);
-  assert.equal(message.source.kind, 'plugin:visible-output');
-  assert.notEqual(message.source.kind, 'plugin', 'v4 准入会拒绝裸 plugin，会话会整轮失败');
-  assert.equal(message.source.form, 'notice');
-  assert.ok(
-    typeof message.source.summary === 'string'
-      && message.source.summary.length > 0
-      && message.source.summary.length <= SUMMARY_MAX_CHARS,
-    'notice 必须带一行摘要且不超上限',
-  );
-  assert.equal(message.content[0].text, reminderFor(3, 'zh'));
-  assert.equal(typeof message.id, 'string');
-  assert.ok(message.id.length > 0);
-});
-
-check('投递：不足阈值不产出消息', () => {
-  assert.equal(reminderMessage(0, 'zh'), undefined);
-  assert.equal(reminderMessage(1, 'zh'), undefined);
-  assert.equal(reminderMessage(2, 'zh').source.kind, 'plugin:visible-output');
-  assert.ok(reminderMessage(2, 'en').source.summary.length <= SUMMARY_MAX_CHARS);
-});
-
-check('投递：连续 3 步无正文时改走 inbox.prepend(next-step)，系统区不再重复提醒', () => {
+check('提醒：连续 2 步无正文只追加在 section，不往会话投递任何消息', () => {
   const { ctx, handlers, registered } = makeCtx();
   apply(ctx, {});
   const feed = handlers.get('session/event');
@@ -382,32 +354,15 @@ check('投递：连续 3 步无正文时改走 inbox.prepend(next-step)，系统
     inbox: { prepend(target, message) { calls.push({ target, message }); } },
   };
   const text = registered[0].text({ agent });
-  assert.equal(calls.length, 1, '应投递一次');
-  assert.equal(calls[0].target, 'next-step');
-  assert.equal(calls[0].message.source.kind, 'plugin:visible-output');
-  assert.ok(!text.includes('连续 3 次'), '已改投 next-step，系统区不该再带同一句');
-  // 同一 streak 不重复投递
-  registered[0].text({ agent });
-  assert.equal(calls.length, 1, '同一 streak 只投一次');
+  assert.ok(text.includes('连续 3 次'), '系统段应带最新 streak 的提醒');
+  assert.equal(calls.length, 0, '不得往会话投递任何消息（用户否决投递形态）');
+  assert.ok(!text.includes('通道分工'), '通道分工段已删除');
 });
 
-check('投递：inbox 抛错时退回系统区提醒，不把异常抛给提示词组装', () => {
-  const { ctx, handlers, registered } = makeCtx();
-  apply(ctx, {});
-  const feed = handlers.get('session/event');
-  for (const step of [1, 2, 3]) {
-    feed({ id: 's2', header: {} }, {
-      type: 'assistant/message',
-      data: { step, message: { content: [{ type: 'tool-call', id: 'c' + step, name: 'read' }] } },
-    });
-  }
-  const agent = {
-    options: {},
-    session: { id: 's2', header: {} },
-    inbox: { prepend() { throw new Error('boom'); } },
-  };
-  const text = registered[0].text({ agent });
-  assert.ok(text.includes('连续 3 次'), '投递失败应退回系统区提醒');
+check('提醒：阈值 2 起步，文案点名「下一条输出必须是判断句」', () => {
+  assert.equal(reminderFor(1, 'zh'), '');
+  assert.ok(reminderFor(2, 'zh').includes('下一条输出必须是判断句'));
+  assert.ok(reminderFor(3, 'en').includes('next output must be a judgment line'));
 });
 
 // -------------------------------------------------------------- 预算守门

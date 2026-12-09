@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto'
-
 /**
  * visible-output — 让 agent 的推理过程在对话里看得见。
  *
@@ -45,16 +43,7 @@ const TEXT_ZH = `## 输出方式：边做边说，结论看得见
 1. **工具结果返回后，先写一行判断。** 一行就够：结果证实还是推翻了上一步判断、下一步因此怎么走；第一次动手前没有结果可读，就先写你要验证什么。没有例外——两次工具调用之间一条正文都没有，就是违规；纯执行也一样，一句话带过。自检：发下一次工具调用前，先回看上一段正文，没有就先补一行。反例：先回一句「开始做」，然后连跑十几个工具才再说话——那不算一个批次，每一步都该有判断。**提醒出现时不要回一句「继续」**——那是把提醒当成聊天，按提醒写完判断就直接干活。
 2. **结果改变判断就补一段，没改变就继续。** 工具结果确认、推翻或改变了判断时，写明是哪个具体事实导致的；没有变化就继续做，**不要把上一段说过的判断换个说法重复**，那是噪音。
 
-「可见正文」指普通回复正文，不是 reasoning、不是工具返回值、不是状态行。
-
-## 通道分工
-
-同一句话走哪个通道，取决于读者：
-
-- **聊天、寒暄、提问、催办**：走下一轮用户消息（next-turn），不要塞进步骤里、不要在每一步都重复；
-- **状态、进展、判断**：走正文（用户直接看得见）；
-- **等用户回答、等外部事件**：走下一步（next-step），别当普通回复发出去；
-- **系统事实**（配额、错误码之类）：走 system/event，不要和普通回复混在一起。`
+「可见正文」指普通回复正文，不是 reasoning、不是工具返回值、不是状态行。`
 
 const TEXT_EN = `## Output style: narrate while working, keep conclusions visible
 
@@ -63,16 +52,7 @@ The user cannot see your reasoning channel—only your tool calls and your messa
 1. **After tool results come back, write one line of judgment.** One line is enough: whether the result confirmed or overturned your previous judgment and where that leads; before the first call there is no result to read, so write what you will verify. No exceptions—two tool calls with no visible text between them is a violation; plain execution counts too, one sentence is fine. Self-check before each next tool call: if there is no visible text above, add one. Anti-pattern: one "starting now" line followed by a dozen tool calls—that is not a batch, every step needs its judgment. **When this reminder appears, do NOT answer "continuing"—**that is chatting, not progress; write the judgment and get back to work.
 2. **When a result changes your judgment, add a paragraph; otherwise keep going.** Name the concrete fact that confirmed, overturned, or changed it. If nothing changed, keep working—**do not restate the judgment you already gave**, reworded. That is noise.
 
-"Visible text" means ordinary message text—not reasoning, not tool output, not a status line.
-
-## Channel routing
-
-Which channel a sentence belongs in depends on its reader:
-
-- **Chat, greetings, questions, nudges**: go to the next-turn user message (next-turn); do not stuff them into a step or repeat them every step;
-- **Status, progress, judgment**: go to visible text (the user reads it directly);
-- **Waiting for a user answer or an external event**: go to the next step (next-step); do not send it as a normal reply;
-- **System facts** (quota, error codes): go to system/event; do not mix them into normal replies.`
+"Visible text" means ordinary message text—not reasoning, not tool output, not a status line.`
 
 const LANGUAGES = ['zh', 'en']
 
@@ -124,65 +104,6 @@ export function reminderFor(streak, language) {
   return language === 'en'
     ? `**Note: the last ${streak} tool results came back with no visible text — that is a rule 1 violation. Your next output must be a judgment line; write it before calling a tool again.**`
     : `**注意：刚才连续 ${streak} 次工具结果返回后都没有可见正文——这是规则 1 的违规。下一条输出必须是判断句，写完再调工具。**`
-}
-
-/**
- * 提醒放在哪个通道：连续 3 步起改走 `next-step`（下一次模型调用前注入，当场约束），
- * 2 步仍用系统区。
- *
- * 为什么不走 `next-turn`：它要等用户下一轮开口才送达，那时这一轮已经结束，
- * 提醒等于事后旁白（用户 2026-12-09 明确指出「排在这后面没有任何意义」）。
- * `next-step` 在下一步模型调用前注入，消息以用户角色送达，正文写成
- * `<system-reminder>` 提示，模型会当作系统提醒而不是用户插话。
- *
- * @param {number} streak - 连续无正文步数。
- * @returns {'next-step'|'system'}
- */
-export function reminderTarget(streak) {
-  return Number.isSafeInteger(streak) && streak >= 3 ? 'next-step' : 'system'
-}
-
-/**
- * 插件发出的会话消息用哪个 `source.kind`。
- *
- * DSH 的 v4 会话格式**拒绝**字面量 `'plugin'`：
- * `format v4 message requires a producer-owned source kind`
- * （`dsh-session-format-v3-to-v4/src/message-sources.ts` 的 `source()`）。
- * 规范写法是 `plugin:<插件名>`——v3→v4 迁移把旧的
- * `{ kind: 'plugin', plugin: name }` 改写成 `{ kind: 'plugin:<name>' }`
- * 时用的就是这个值（同文件 `producerKind()`）。
- *
- * 2026-12-09 事故：这里写成裸 `'plugin'`，导致「连续无正文」的会话在
- * `inbox.prepend()` 写持久化日志时被准入拒绝，整轮报
- * 「本轮运行失败 format v4 message requires a producer-owned source kind」，
- * 而且每轮都会重试，会话彻底不能用。
- */
-export const SOURCE_KIND = `plugin:${name}`
-
-/** `form: 'notice'` 要求带一行摘要，上限与 `dsh-llm` 的 `CONTEXT_SUMMARY_MAX_CHARS` 一致。 */
-export const SUMMARY_MAX_CHARS = 120
-
-/**
- * 组装一条投递到「下一轮用户消息」的提醒消息。
- *
- * 只产出数据，不发送——发送在 `apply` 里做，测试可以直接断言这里的 source 形状。
- * @param {number} streak - 连续无正文步数。
- * @param {'zh'|'en'} language - 文案语言。
- * @returns {object|undefined} 不足阈值时返回 undefined。
- */
-export function reminderMessage(streak, language) {
-  const text = reminderFor(streak, language)
-  if (text === '') return undefined
-  const summary = (language === 'en'
-    ? `No visible text after ${streak} tool results; reminded the model via the next turn`
-    : `连续 ${streak} 步工具结果后没有可见正文，已通过下一轮消息提醒模型`
-  ).slice(0, SUMMARY_MAX_CHARS)
-  return {
-    role: 'user',
-    id: randomUUID(),
-    content: [{ type: 'text', text }],
-    source: { kind: SOURCE_KIND, form: 'notice', summary },
-  }
 }
 
 /**
@@ -293,8 +214,6 @@ export function apply(ctx, rawConfig) {
    * 时注入。assistant/message 的 content 是部件数组，text 部件为空就说明这一步没写字。
    */
   const ledger = createVisibleLedger()
-  /** sessionId -> 本轮违规是否已投递过；文字写出来后才允许下一轮再投。 */
-  const delivered = new Map()
   ctx.on('session/event', (session, event) => {
     const sid = session && session.id
     if (!sid || !event) return
@@ -302,46 +221,23 @@ export function apply(ctx, rawConfig) {
     if (session.header && session.header.origin === 'subagent') return
     if (event.type === 'user/message') {
       ledger.newTurn(sid)
-      delivered.delete(sid)
       return
     }
     if (event.type === 'assistant/message') {
       const data = event.data || {}
       const message = data.message || {}
       ledger.noteMessage(sid, data.step, message.content)
-      if (hasVisibleText(message.content)) delivered.delete(sid)
       return
     }
-    if (event.type === 'session/disposed') {
-      ledger.forget(sid)
-      delivered.delete(sid)
-    }
+    if (event.type === 'session/disposed') ledger.forget(sid)
   })
-
-  /** 把提醒改投到下一轮用户消息；同一轮违规只投一次，投过返回 true。 */
-  const deliverTurnReminder = (agent, sid, streak) => {
-    // 关键：不按 streak 值比对——违规持续时 streak 会涨到 4、5，那会每步排一条。
-    if (delivered.has(sid)) return true
-    const inbox = agent && agent.inbox
-    if (!inbox || typeof inbox.prepend !== 'function') return false
-    const message = reminderMessage(streak, config.language)
-    if (message === undefined) return false
-    try {
-      inbox.prepend('next-step', message)
-    } catch {
-      return false
-    }
-    delivered.set(sid, true)
-    return true
-  }
 
   const textFor = context => {
     if (isSubagentAssembly(context)) return config.subagentText
     const agent = context && context.agent
     const sid = agent && agent.session && agent.session.id
     const streak = sid ? ledger.streak(sid) : 0
-    // 连续 ≥3 步时提醒改走下一轮用户消息；系统区保持干净，避免同一句话每天出现。
-    if (sid && reminderTarget(streak) === 'next-step' && deliverTurnReminder(agent, sid, streak)) return text
+    // 提醒只在系统段追加：不投递会话消息、不占用队列，模型每次调用前都能看到。
     return textWithReminder(text, streak, config.language)
   }
   ctx.effect(
