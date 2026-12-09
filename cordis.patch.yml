@@ -1,12 +1,12 @@
-  Loader row for the output-interleave plugin.
- 
-  config:
-    enabled       master switch; false registers no prompt section at all
-    language      which built-in wording to inject: zh (default) or en
-    text          replaces the built-in wording entirely when non-empty
-    subagentText  wording for delegated subagents; empty (default) registers nothing
-                  for them, because their reader is the parent agent, not a human
-    order         section order inside the system prompt (default 10400)
+# Loader row for the visible-output plugin.
+#
+# config:
+#   enabled       master switch; false registers no prompt section at all
+#   language      which built-in wording to inject: zh (default) or en
+#   text          replaces the built-in wording entirely when non-empty
+#   subagentText  wording for delegated subagents; empty (default) registers nothing
+#                 for them, because their reader is the parent agent, not a human
+#   order         section order inside the system prompt (default 10400)
 - insert:
     - id: visible-output
       name: visible-output
