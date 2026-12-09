@@ -11,7 +11,7 @@
  *   node selftest.mjs
  *
  * 红了就不要发版。每修一个判定类 bug，就往这里补一条用例，只增不减。
- * 当前 31 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
+ * 当前 37 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
  * 系统段，不再往会话投递消息——投递会以用户气泡形式迟到，用户已明确否决）。
  */
 import assert from 'node:assert/strict';
@@ -104,7 +104,7 @@ check('文案：text 为空时按 language 取内置文案', () => {
   const en = buildSectionText(resolveConfig({ language: 'en' }));
   assert.ok(zh.length > 0 && en.length > 0);
   assert.notEqual(zh, en);
-  assert.ok(zh.includes('可见正文'), '中文文案应含「可见正文」');
+  assert.ok(zh.includes('「正文」指普通回复内容'), '中文文案应把「正文」定义为普通回复内容');
 });
 
 check('文案：内置文案不含 {{ }}，否则 interpolate:false 之外的地方会被误解析', () => {
