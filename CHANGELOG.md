@@ -69,3 +69,32 @@
 为什么不是每次调用前都拦：那要改 agent loop，插件没有这个权限；在 section 组装时追加是插件能拿到的唯一「下一次请求前」时机，代价是只会出现在下一次请求的提示词里（本轮已发出的请求无法追回）。台账只在 Host 进程内存，重挂载/重启后从 0 开始——只能抓本进程内的违规，历史会话不追溯。
 
 规则 1 文案顺手加反例：「先回一句『开始做』，然后连跑十几个工具才再说话——那不算一个批次，每一步都该有判断。」文案 341 → 386 字符（CJK 254 → 291）；`selftest.mjs` 23 → 31 条（台账阈值/去重/清零、提醒拼接、端到端订阅各一组）。验证：`node --check`、selftest 31 条全绿、容器 `check-all` 8 组全绿、重挂载后连续两步无正文 → 第三步 system 段真实出现提醒句。版本 +1 → `remove_bundle` + `install_bundle` 重装生效。
+
+## v0.2.8（未发版）
+
+两件事，第二件是线上事故的修复。
+
+**1. 通道分工写进文案 + 提醒改走 next-turn。** 规则 1 补「提醒出现时不要回一句『继续』」的反例——只加提醒不加这句时，模型会把提醒当成聊天回一句「继续」，正文照样是零。同时新增 `## 通道分工` 一节（聊天/催办走 next-turn，状态与判断走正文，等用户回答走 next-step，系统事实走 system/event），因为「该在哪说话」比「说多少」更常被模型判断错。代码侧新增 `reminderTarget(streak)`：连续 2 步用系统区，连续 ≥3 步改走 `agent.inbox.prepend('next-turn', …)`，由下一轮用户消息送达。
+
+**2. 修复「会话一发送就整轮失败」（2026-12-09 事故）。** 症状：三个会话能打开、能看历史，但每次发送都红字 `本轮运行失败 format v4 message requires a producer-owned source kind`，重开、恢复上下文都无效。取证：`dsh-session-format-v3-to-v4` 的 `source()` 明确拒绝 `source.kind === 'plugin'`（`format v4 message requires a producer-owned source kind`），写入路径（`dsh-session-persistence-jsonl` 的 worker）在 append 前也会跑 `assertV4SourceRowAdmission`；而 v0.2.7 的 next-turn 提醒消息字面量写了 `{ kind: 'plugin', form: 'notice', plugin: name }`。凡是台账累计到连续 3 步无正文的会话，下一次组装提示词时就会再次 prepend 这条非法消息，写入被拒 → 整轮失败 → 失败后模型没跑、台账不清零 → 下一轮再 prepend，形成永久失败循环。没到过 3 步的会话不受影响，所以只有那几个会话「坏了」。
+
+修法：`source` 改成 v4 规范的生产者 kind `plugin:<插件名>`，即 `plugin:visible-output`（与迁移器 `producerKind()` 把旧 `{kind:'plugin', plugin}` 改写成的一致），并按 `form: 'notice'` 的契约补一行 `summary`（上限同 `dsh-llm` 的 `CONTEXT_SUMMARY_MAX_CHARS = 120`）；`plugin` 字段不再写。新增导出 `SOURCE_KIND` / `SUMMARY_MAX_CHARS` / `reminderMessage(streak, language)`，把消息组装从投递里拆出来，好让自检直接断言 source 形状。`selftest.mjs` 31 → 35 条：source 必须是 `plugin:visible-output`、`form`/`summary` 合法（这条直接守本次事故）、阈值、next-turn 投递端到端、`inbox.prepend` 抛错时退回系统区提醒。
+
+为什么不是「把提醒删掉」：删掉就没有 next-turn 这条最硬的通道，规则 1 只剩自律；根因是 source 写法，不是通道本身。为什么仍然保留 try/catch：同步抛错能兜住（退回系统区提醒，会话照常），异步写入被拒兜不住——所以 source 必须一次写对，这是这次教训的落地方式。
+
+## v0.2.9（未发版）
+
+**提醒每轮只投一次。** 用户 m04067 截图「3 条排队消息」：同一轮违规在 streak 3、4、5 时各排了一条 next-turn。根因是 v0.2.8 的去重写成 `delivered.get(sid) === streak`——违规持续时这个数值每步都变，等于没去重。这跟第 9 节坑 9 是同一类错：锁错了对象，前一次锁的是「消息 source 的写法」，这次锁的是「当时的计数」。
+
+修法：去重键改为「本轮是否已投」的布尔。投递成功置真；`user/message`、含正文的 `assistant/message`、`session/disposed` 时清掉。已投后 `textFor` 直接返回基础文案，系统段不再拼一遍（避免同一句话走两个通道）；只有在 prepend 抛错、没法投递时才回退系统段。另导出 `hasVisibleText(content)`，台账与去重共用同一判定（`text` 部件非空才算正文）。`selftest.mjs` 35 → 39 条，覆盖 text、只有 reasoning、只有 tool-call、空白 text 四种边界。
+
+预防也写进了文档，不只写在这段：第 9 节补坑 10（去重 key 不能是计数）和坑 11（会话运行中禁止 `remove_bundle` + `install_bundle`）；容器 `docs\规则.md` 同步加「插件改动先拍快照、会话在跑时只改文件不重装、重启后开新会话验证」。
+
+验证：`node --check`、selftest 39 条全绿、容器 `check-all` 8 组全绿、快照 `_12`。本轮用重启加载，不在会话中重装。
+
+## v0.2.10（未发版）
+
+- 提醒通道从 `next-turn` 改为 `next-step`：`next-turn` 要等用户下一轮开口才送达，这时本轮已经结束，提醒等于事后旁白；`next-step` 在下一步模型调用前注入，才能当场约束（用户 m04276）。
+- `reminderTarget(streak)`：streak ≥ 3 时返回 `'next-step'`，否则 `'system'`；写入端从 `inbox.prepend('next-turn', …)` 改为 `'next-step'`。
+- 投递去重不变：同一轮违规只投一次，出现正文或新用户消息即清。`selftest.mjs` 仍 39 条（断言目标改为 `next-step`）。
+- 验证：`node --check`、selftest 39 条、容器 `check-all` 8 组、快照 `_13`。
