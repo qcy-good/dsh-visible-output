@@ -144,6 +144,8 @@ export function createVisibleLedger() {
   const streaks = new Map()
   /** sessionId -> 最近计入的 step（同一 step 的重试消息只算一次） */
   const lastSteps = new Map()
+  /** sessionId -> 回合开始时的 streak 快照：section 文本在整个回合内保持不变 */
+  const turnSnapshots = new Map()
   const clear = key => {
     streaks.delete(key)
     lastSteps.delete(key)
@@ -165,13 +167,23 @@ export function createVisibleLedger() {
       streaks.set(key, (streaks.get(key) || 0) + 1)
     },
     newTurn(sessionId) {
-      clear(String(sessionId || ''))
+      const key = String(sessionId || '')
+      if (key === '') return
+      // 先拍快照再清零：这一回合的 section 文本用「上一回合结束时」的违规步数，
+      // 回合内 streak 继续累计但不反映到提示词，避免每步改写 system 段。
+      turnSnapshots.set(key, streaks.get(key) || 0)
+      clear(key)
     },
     streak(sessionId) {
       return streaks.get(String(sessionId || '')) || 0
     },
+    turnStreak(sessionId) {
+      return turnSnapshots.get(String(sessionId || '')) || 0
+    },
     forget(sessionId) {
-      clear(String(sessionId || ''))
+      const key = String(sessionId || '')
+      clear(key)
+      turnSnapshots.delete(key)
     },
   }
 }
@@ -236,7 +248,8 @@ export function apply(ctx, rawConfig) {
     if (isSubagentAssembly(context)) return config.subagentText
     const agent = context && context.agent
     const sid = agent && agent.session && agent.session.id
-    const streak = sid ? ledger.streak(sid) : 0
+    // 只读回合开始时的快照：同一回合内 section 文本恒定，不会每步改写系统提示词。
+    const streak = sid ? ledger.turnStreak(sid) : 0
     // 提醒只在系统段追加：不投递会话消息、不占用队列，模型每次调用前都能看到。
     return textWithReminder(text, streak, config.language)
   }

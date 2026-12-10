@@ -189,7 +189,7 @@ check('台账：没有工具也没有正文的步不计（避免空消息抬计�
   assert.equal(ledger.streak('s1'), 0);
 });
 
-check('台账：新用户消息 / 会话销毁会清零；会话之间互不干扰', () => {
+check('台账：新用户消息会先快照 streak 再清零；会话之间互不干扰', () => {
   const ledger = createVisibleLedger();
   ledger.noteMessage('s1', 1, [toolPart]);
   ledger.noteMessage('s1', 2, [toolPart]);
@@ -197,10 +197,13 @@ check('台账：新用户消息 / 会话销毁会清零；会话之间互不干�
   assert.equal(ledger.streak('s1'), 2);
   ledger.newTurn('s1');
   assert.equal(ledger.streak('s1'), 0);
+  assert.equal(ledger.turnStreak('s1'), 2, '新回合应保留上一回合结束时的 streak 快照');
+  assert.equal(ledger.turnStreak('s2'), 0);
   assert.equal(ledger.streak('s2'), 1);
   ledger.noteMessage('s2', 2, [toolPart]);
   ledger.forget('s2');
   assert.equal(ledger.streak('s2'), 0);
+  assert.equal(ledger.turnStreak('s2'), 0, '会话销毁清掉快照');
 });
 
 check('提醒：阈值以下不出，阈值起按步数点名，语言分开', () => {
@@ -320,7 +323,7 @@ check('注册：text 是函数，按上下文返回人看的文案或子代理�
   assert.equal(section.text({ agent: { options: { subagentDepth: 1 } } }), '给子代理看');
 });
 
-check('注册：订阅 session/event，两步无正文后 section 文本带违规提醒（端到端接线）', () => {
+check('注册：section 文本用回合开始快照，回合内不随步骤变化（端到端接线）', () => {
   const { ctx, handlers, registered } = makeCtx();
   apply(ctx, {});
   const feed = handlers.get('session/event');
@@ -332,13 +335,17 @@ check('注册：订阅 session/event，两步无正文后 section 文本带违�
   });
   const readText = () =>
     registered[0].text({ agent: { options: {}, session: { id: 's1', header: {} } } });
-  assert.ok(!readText().includes('连续 2 次'), '未违规时不应出现提醒');
-  feed(session, assistant(1));
-  assert.ok(!readText().includes('连续 2 次'), '一步未到阈值');
-  feed(session, assistant(2));
-  assert.ok(readText().includes('连续 2 次'), '连续两步无正文应点名');
   feed(session, { type: 'user/message', data: {} });
-  assert.ok(!readText().includes('连续 2 次'), '新用户消息应清零');
+  feed(session, assistant(1));
+  feed(session, assistant(2));
+  const midTurn = readText();
+  assert.ok(!midTurn.includes('连续 2 次'), '回合内即使违规也不改系统段');
+  feed(session, assistant(3));
+  assert.equal(readText(), midTurn, '同一回合内 section 文本必须恒定');
+  feed(session, { type: 'user/message', data: {} });
+  assert.ok(readText().includes('连续 3 次'), '下一回合开始才带上一回合累计的提醒');
+  feed(session, { type: 'user/message', data: {} });
+  assert.ok(!readText().includes('连续'), '再下一回合（上一回合有正文/清零后）提醒消失');
 });
 
 check('注册：子代理默认拿到空串（由 renderPrompt 整段丢弃，零 token）', () => {
@@ -351,10 +358,11 @@ check('注册：子代理默认拿到空串（由 renderPrompt 整段丢弃，�
 
 // ------------------------------------------------ 提醒只在系统段（不投递会话）
 
-check('提醒：连续 2 步无正文只追加在 section，不往会话投递任何消息', () => {
+check('提醒：违规只在下一回合的 section 里追加，不往会话投递任何消息', () => {
   const { ctx, handlers, registered } = makeCtx();
   apply(ctx, {});
   const feed = handlers.get('session/event');
+  feed({ id: 's1', header: {} }, { type: 'user/message', data: {} });
   for (const step of [1, 2, 3]) {
     feed({ id: 's1', header: {} }, {
       type: 'assistant/message',
@@ -367,8 +375,11 @@ check('提醒：连续 2 步无正文只追加在 section，不往会话投递�
     session: { id: 's1', header: {} },
     inbox: { prepend(target, message) { calls.push({ target, message }); } },
   };
+  const before = registered[0].text({ agent });
+  assert.ok(!before.includes('连续'), '回合内不拼提醒，保持系统段恒定');
+  feed({ id: 's1', header: {} }, { type: 'user/message', data: {} });
   const text = registered[0].text({ agent });
-  assert.ok(text.includes('连续 3 次'), '系统段应带最新 streak 的提醒');
+  assert.ok(text.includes('连续 3 次'), '下一回合系统段应带上一回合累计的提醒');
   assert.equal(calls.length, 0, '不得往会话投递任何消息（用户否决投递形态）');
   assert.ok(!text.includes('通道分工'), '通道分工段已删除');
 });

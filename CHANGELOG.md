@@ -1,3 +1,9 @@
+## v0.2.16（2026-12-11，`_22`）
+
+- **违规提醒改为「回合开始快照」。** 原先 `textFor` 每次组装都实时读 `ledger.streak`，同一回合里违规步数上涨会改写 section 文本——每步的系统提示词都不一样。用户反馈此举与 DSH 回合边界互相干扰（回合中途提示词变化被当成新上下文、触发「上轮未完成」式中断）。改为：`user/message` 到来时先把当时的 streak 存进 `turnSnapshots`，再清零台账；`textFor` 只读快照。效果：整个回合 section 文本恒定，提醒在**下一回合开始**出现一次（语义仍是「上一回合结束时累计 ≥2 步无正文」）。
+- **代价**：提醒晚一个回合生效；功能语义不变。`selftest.mjs` 三条断言改写（台账快照、端到端回合内恒定、违规只在下一回合追加），仍 38 条全绿。
+- **验证**：`node --check`、`selftest.mjs` 38 条全绿；快照 `备份\dsh-visible-output_22`。用户 m03112「现在就改」。
+
 ## v0.2.14（2026-12-10，`_20`）
 
 - **全量改名 `dsh-visible-output`。** 仓库 `qcy-good/visible-output` → `qcy-good/dsh-visible-output`（旧地址 301）、本地目录、`package.json` 的 `name` 与三处仓库地址、加载 id（`cordis.patch.yml`）、`index.js` 的 `name`/`@module`/section 前缀、README、PUBLISHING、市场条目文件名与 url/icon，全部同步。
