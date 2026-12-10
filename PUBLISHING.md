@@ -11,8 +11,8 @@
 | 安装态（本机） | `link:C:/Users/Yang/Desktop/DshPlugin/dsh-visible-output` → 市场归为 `linked`，**永远看不到自己的「有新版本」徽标** |
 | 安装串（对外） | `dsh plugin --profile web add github:qcy-good/dsh-visible-output` |
 | 仓库 topic | `dsh-plugin`、`deepseek-harness` |
-| 市场条目 | `market/qcy-good__dsh-visible-output.yml`（category `usage`），待随首次收录 PR 提交上游 `data/plugins/` |
-| 收录 PR | **未提**（仓库 2026-12-09 才建，需满 1 天 CI 才转绿，见 `..\docs\发版与市场.md` 第 5 节） |
+| 市场条目 | `market/qcy-good__dsh-visible-output.yml`（category `usage`），已随 PR #22070 提交到上游 `data/plugins/` |
+| 收录 PR | **PR #22070 已开**（2026-12-10 提交，`awesome-dsh-plugin/awesome-dsh-plugin`，`mergeable=clean`，等仓库满 1 天/审核）；v0.2.16 已发 Release |
 | 版本说明 | GitHub Release 跟随 `package.json` 的 `version`；当前版本见 `package.json`，本文件不复述 |
 | npm | 不发布（可选；不发也能上架） |
 
