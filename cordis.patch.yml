@@ -1,4 +1,4 @@
-# Loader row for the visible-output plugin.
+# Loader row for the dsh-visible-output plugin.
 #
 # config:
 #   enabled       master switch; false registers no prompt section at all
@@ -8,8 +8,8 @@
 #                 for them, because their reader is the parent agent, not a human
 #   order         section order inside the system prompt (default 10400)
 - insert:
-    - id: visible-output
-      name: visible-output
+    - id: dsh-visible-output
+      name: dsh-visible-output
       config:
         enabled: true
         language: zh

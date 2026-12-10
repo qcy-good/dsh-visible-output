@@ -1,5 +1,5 @@
 /**
- * visible-output — 让 agent 的推理过程在对话里看得见。
+ * dsh-visible-output — 让 agent 的推理过程在对话里看得见。
  *
  * 只做一件事：往系统提示词里注册**一条全局 section**，要求模型在动手与说话之间
  * 交替——有取舍时给判断、工具之间给阶段性结论、收尾给可见总结。
@@ -22,11 +22,11 @@
  * 注册任何文本（section 返回空串，`renderPrompt` 会整段丢弃，零 token 开销）。
  * 需要时可用 `subagentText` 显式给子代理另一套文案。
  *
- * @module visible-output
+ * @module dsh-visible-output
  */
 
 /** 插件名（与包名一致）。 */
-export const name = 'visible-output'
+export const name = 'dsh-visible-output'
 /** 依赖 DSH 的系统提示词注册表服务。 */
 export const inject = ['systemPrompt']
 
@@ -249,7 +249,7 @@ export function apply(ctx, rawConfig) {
         // 纯自然语言，禁止 {{...}} 变量插值，避免用户自定义 text 被误解析。
         interpolate: false,
       }),
-    'visible-output:section',
+    'dsh-visible-output:section',
   )
 }
 
