@@ -1,3 +1,10 @@
+## v0.2.14（2026-12-10，`_20`）
+
+- **全量改名 `dsh-visible-output`。** 仓库 `qcy-good/visible-output` → `qcy-good/dsh-visible-output`（旧地址 301）、本地目录、`package.json` 的 `name` 与三处仓库地址、加载 id（`cordis.patch.yml`）、`index.js` 的 `name`/`@module`/section 前缀、README、PUBLISHING、市场条目文件名与 url/icon，全部同步。
+- **为什么**：用户 m05441 要求全改；「visible-output」语序不自然，搜「输出可见」也命中不了。
+- **代价**：安装 id 变化 → 必须重装；市场条目换文件名 → PR 重新提交；旧备份目录与历史条目保留旧名不回写。
+- **验证**：行为与文案不变；`node --check` + selftest 38 条全绿；快照 `C:\Users\Yang\Desktop\DshPlugin\dsh-visible-output\备份\dsh-visible-output_20`。
+
 ## v0.2.13
 
 - **规则 1 去掉「继续」引语。** 原句「提醒出现时不要回一句『继续』」把触发词写进提示词，等于给模型一个可回显的模板词；改为「提醒出现时直接按它写判断，不要先应一声」。
