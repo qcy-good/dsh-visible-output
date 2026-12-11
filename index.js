@@ -202,9 +202,15 @@ export function createVisibleLedger() {
   const turnNotes = new Map()
   /** sessionId -> 最近一次 turn/start 的回合号（重复的重试事件不重置回合） */
   const turnNumbers = new Map()
-  const clear = key => {
+  // 清 streak 不等于清「本回合已发出的提醒」：提醒一旦生成，本回合内必须保持不变
+  // （v0.2.19 修复。v0.2.18 在这里连带删了 turnNotes，模型下一句正文就把提醒清掉，
+  // 于是同一回合出现「有→无」两次变化——实测复现，正是要消灭的抖动）。
+  const clearStreak = key => {
     streaks.delete(key)
     lastSteps.delete(key)
+  }
+  const clear = key => {
+    clearStreak(key)
     turnNotes.delete(key)
   }
   return {
@@ -214,9 +220,10 @@ export function createVisibleLedger() {
       const parts = Array.isArray(content) ? content : []
       const hasText = hasVisibleText(parts)
       const hasTool = parts.some(part => part && part.type === 'tool-call')
-      // 有正文、或这一步根本没有工具调用（纯文本收尾），都视为「这一轮说过话了」。
+      // 有正文、或这一步根本没有工具调用（纯文本收尾），都视为「这一轮说过话了」：
+      // 只把连续无正文计数归零，已发出的提醒留到回合结束。
       if (hasText || !hasTool) {
-        clear(key)
+        clearStreak(key)
         return
       }
       if (lastSteps.get(key) === step) return

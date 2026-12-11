@@ -11,10 +11,10 @@
  *   node selftest.mjs
  *
  * 红了就不要发版。每修一个判定类 bug，就往这里补一条用例，只增不减。
- * 当前 46 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
+ * 当前 48 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
  * 系统段，不再往会话投递消息——投递会以用户气泡形式迟到，用户已明确否决；v0.2.13
  * 起 README 与注入文案由用例强制同步，防止再出漂移；v0.2.18 起用「变化次数上界」
- * 钉住『每回合最多变一次』，它同时是「回合中断」风险的唯一量化防线）。
+ * 钉住『每回合最多变一次』；v0.2.19 起用「正文不清提醒」断言钉住持久化）。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -261,6 +261,22 @@ check('台账：同一回合号重复到达不得把已用掉的那一次变化�
   assert.equal(ledger.noteForTurn('s1', 0, 'zh'), used, '重复事件之后仍应是本回合那句提醒');
 });
 
+check('台账：正文出现只清 streak，不清本回合已发出的提醒（v0.2.19）', () => {
+  // v0.2.18 的真实缺陷：模型写下第一句正文时 clear() 连带删掉 turnNotes，
+  // 下一次组装提醒就消失——同一回合出现「有→无」两次变化，实测复现。
+  const ledger = createVisibleLedger();
+  ledger.newTurn('s1', 1);
+  ledger.noteMessage('s1', 1, [toolPart]);
+  ledger.noteMessage('s1', 2, [toolPart]);
+  const note = ledger.noteForTurn('s1', 2, 'zh');
+  assert.ok(note.includes('连续 2 次'));
+  ledger.noteMessage('s1', 3, [reasoningPart, textPart, toolPart]);
+  assert.equal(ledger.streak('s1'), 0, '正文应清零 streak');
+  assert.equal(ledger.noteForTurn('s1', 0, 'zh'), note, '提醒必须留到回合结束');
+  ledger.newTurn('s1', 2);
+  assert.equal(ledger.noteForTurn('s1', 0, 'zh'), '', '新回合一到才清');
+});
+
 check('提醒：阈值以下不出，阈值起按步数点名，语言分开', () => {
   assert.equal(VIOLATION_STREAK, 2);
   assert.equal(reminderFor(0, 'zh'), '');
@@ -407,6 +423,35 @@ check('注册：达到阈值的当步就出现提醒，回合内之后不再变�
   assert.equal(readText(), withNote, '同一回合号重复到达不得把这次变化还回去');
   feed(session, { type: 'turn/start', data: { turn: 2 } });
   assert.equal(readText(), base, '新回合回到基础文案');
+});
+
+check('注册：提醒出现后，模型写了正文也保持到回合结束（端到端）', () => {
+  const { ctx, handlers, registered } = makeCtx();
+  apply(ctx, { reminder: true });
+  const feed = handlers.get('session/event');
+  const session = { id: 's1', header: {} };
+  const userText = { type: 'user/message', data: { source: { kind: 'time-context' } } };
+  const toolStep = step => ({
+    type: 'assistant/message',
+    data: { step, message: { content: [{ type: 'tool-call', id: 'c' + step, name: 'read' }] } },
+  });
+  const textStep = step => ({
+    type: 'assistant/message',
+    data: { step, message: { content: [{ type: 'text', text: '先写一行判断' }, { type: 'tool-call', id: 't' + step }] } },
+  });
+  const readText = () =>
+    registered[0].text({ agent: { options: {}, session: { id: 's1', header: {} } } });
+  feed(session, { type: 'turn/start', data: { turn: 1 } });
+  feed(session, toolStep(1));
+  feed(session, toolStep(2));
+  const withNote = readText();
+  assert.ok(withNote.includes('连续 2 次'), '达到阈值应出现提醒');
+  feed(session, textStep(3));
+  assert.equal(readText(), withNote, '写了正文之后提醒仍保持（v0.2.19 修复点）');
+  feed(session, userText);
+  assert.equal(readText(), withNote, '注入消息不影响');
+  feed(session, { type: 'turn/start', data: { turn: 2 } });
+  assert.ok(!readText().includes('连续'), '新回合才回到基础文案');
 });
 
 check('注册：一个回合内 section 文本最多变一次（变化次数上界）', () => {
