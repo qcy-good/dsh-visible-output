@@ -59,4 +59,4 @@ system 角色每次请求重新渲染，不写入会话历史，因此上下文�
 
 ## 许可
 
-MIT
+MIT，见 [LICENSE](LICENSE)。
