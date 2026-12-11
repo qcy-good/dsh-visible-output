@@ -11,9 +11,10 @@
  *   node selftest.mjs
  *
  * 红了就不要发版。每修一个判定类 bug，就往这里补一条用例，只增不减。
- * 当前 38 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
+ * 当前 46 条（v0.2.7 起「连续无正文」台账与违规提醒由断言守；v0.2.11 起提醒只追加在
  * 系统段，不再往会话投递消息——投递会以用户气泡形式迟到，用户已明确否决；v0.2.13
- * 起 README 与注入文案由用例强制同步，防止再出漂移）。
+ * 起 README 与注入文案由用例强制同步，防止再出漂移；v0.2.18 起用「变化次数上界」
+ * 钉住『每回合最多变一次』，它同时是「回合中断」风险的唯一量化防线）。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -26,10 +27,13 @@ import {
   buildSectionText,
   createVisibleLedger,
   hasVisibleText,
+  isRealUserTurn,
   isSubagentAssembly,
   reminderFor,
   resolveConfig,
+  textWithNote,
   textWithReminder,
+  turnNumberOf,
 } from './index.js';
 
 let passed = 0;
@@ -55,6 +59,7 @@ check('配置：全缺省时启用、中文、内置文案、order 10400', () =>
   assert.equal(c.text, '');
   assert.equal(c.subagentText, '');
   assert.equal(c.order, DEFAULT_ORDER);
+  assert.equal(c.reminder, false, '违规提醒默认关闭（实测拿不到正文信号）');
 });
 
 check('配置：null 与非法类型按缺省处理，不抛错', () => {
@@ -69,6 +74,32 @@ check('配置：enabled 显式 false 时为 false', () => {
   assert.equal(resolveConfig({ enabled: false }).enabled, false);
   // 非布尔真值按 Boolean() 收，与旧行为一致。
   assert.equal(resolveConfig({ enabled: 0 }).enabled, false);
+});
+
+check('配置：reminder 默认关闭，显式 true 才打开', () => {
+  assert.equal(resolveConfig({}).reminder, false);
+  assert.equal(resolveConfig({ reminder: true }).reminder, true);
+  assert.equal(resolveConfig({ reminder: 0 }).reminder, false);
+});
+
+check('回合判定：只有真用户消息开启新回合，注入消息不算', () => {
+  const user = { type: 'user/message', data: { source: { kind: 'user' } } };
+  assert.equal(isRealUserTurn(user), true);
+  for (const kind of ['time-context', 'runtime-context', 'tool-jobs', 'skill-catalog', 'user-approval']) {
+    assert.equal(isRealUserTurn({ type: 'user/message', data: { source: { kind } } }), false, kind);
+  }
+  assert.equal(isRealUserTurn({ type: 'assistant/message' }), false);
+  assert.equal(isRealUserTurn(null), false);
+});
+
+check('回合号：只从 turn/start 取，缺失或非整数回 null', () => {
+  assert.equal(turnNumberOf({ type: 'turn/start', data: { turn: 1 } }), 1);
+  assert.equal(turnNumberOf({ type: 'turn/start', data: { turn: 0 } }), 0);
+  assert.equal(turnNumberOf({ type: 'turn/start', data: {} }), null);
+  assert.equal(turnNumberOf({ type: 'turn/start', data: { turn: 1.5 } }), null);
+  assert.equal(turnNumberOf({ type: 'turn/start', data: { turn: '2' } }), null);
+  assert.equal(turnNumberOf({ type: 'user/message', data: { turn: 1 } }), null);
+  assert.equal(turnNumberOf(null), null);
 });
 
 check('配置：language 只认 zh/en，其它回退 zh', () => {
@@ -189,21 +220,45 @@ check('台账：没有工具也没有正文的步不计（避免空消息抬计�
   assert.equal(ledger.streak('s1'), 0);
 });
 
-check('台账：新用户消息会先快照 streak 再清零；会话之间互不干扰', () => {
+check('台账：新回合清零 streak；同一回合号重复到达不重置；会话之间互不干扰', () => {
   const ledger = createVisibleLedger();
   ledger.noteMessage('s1', 1, [toolPart]);
   ledger.noteMessage('s1', 2, [toolPart]);
   ledger.noteMessage('s2', 1, [toolPart]);
   assert.equal(ledger.streak('s1'), 2);
-  ledger.newTurn('s1');
+  assert.equal(ledger.newTurn('s1', 1), true, '回合号首次出现应重置');
   assert.equal(ledger.streak('s1'), 0);
-  assert.equal(ledger.turnStreak('s1'), 2, '新回合应保留上一回合结束时的 streak 快照');
-  assert.equal(ledger.turnStreak('s2'), 0);
-  assert.equal(ledger.streak('s2'), 1);
+  assert.equal(ledger.newTurn('s1', 1), false, '同一回合号重复的 turn/start 应被忽略');
+  assert.equal(ledger.streak('s2'), 1, '会话之间互不干扰');
   ledger.noteMessage('s2', 2, [toolPart]);
   ledger.forget('s2');
-  assert.equal(ledger.streak('s2'), 0);
-  assert.equal(ledger.turnStreak('s2'), 0, '会话销毁清掉快照');
+  assert.equal(ledger.streak('s2'), 0, '会话销毁清零');
+  assert.equal(ledger.newTurn('s2', 1), true, 'forget 后同号回合应能重新开始');
+});
+
+check('台账：本回合的提醒只生成一次，之后整回合原样复用', () => {
+  const ledger = createVisibleLedger();
+  ledger.newTurn('s1', 1);
+  assert.equal(ledger.noteForTurn('s1', 0, 'zh'), '', '零步不提醒');
+  assert.equal(ledger.noteForTurn('s1', 1, 'zh'), '', '阈值以下不提醒，也不占名额');
+  const used = ledger.noteForTurn('s1', 2, 'zh');
+  assert.ok(used.includes('连续 2 次'), '达到阈值应生成提醒');
+  assert.equal(ledger.noteForTurn('s1', 9, 'zh'), used, '同一回合内 streak 再涨也复用同一句');
+  assert.equal(ledger.noteForTurn('s1', 0, 'zh'), used, '同回合内即使清零也不再变化（变化次数已用掉）');
+  assert.equal(ledger.newTurn('s1', 2), true, '回合号变化才重置');
+  assert.equal(ledger.noteForTurn('s1', 0, 'zh'), '', '新回合回到无提醒');
+  assert.ok(ledger.noteForTurn('s1', 3, 'zh').includes('连续 3 次'), '新回合可再变一次');
+});
+
+check('台账：同一回合号重复到达不得把已用掉的那一次变化还回去', () => {
+  const ledger = createVisibleLedger();
+  ledger.newTurn('s1', 7);
+  ledger.noteMessage('s1', 1, [toolPart]);
+  ledger.noteMessage('s1', 2, [toolPart]);
+  const used = ledger.noteForTurn('s1', 2, 'zh');
+  assert.ok(used.includes('连续 2 次'));
+  assert.equal(ledger.newTurn('s1', 7), false);
+  assert.equal(ledger.noteForTurn('s1', 0, 'zh'), used, '重复事件之后仍应是本回合那句提醒');
 });
 
 check('提醒：阈值以下不出，阈值起按步数点名，语言分开', () => {
@@ -323,29 +378,82 @@ check('注册：text 是函数，按上下文返回人看的文案或子代理�
   assert.equal(section.text({ agent: { options: { subagentDepth: 1 } } }), '给子代理看');
 });
 
-check('注册：section 文本用回合开始快照，回合内不随步骤变化（端到端接线）', () => {
+check('注册：达到阈值的当步就出现提醒，回合内之后不再变化（端到端接线）', () => {
   const { ctx, handlers, registered } = makeCtx();
-  apply(ctx, {});
+  apply(ctx, { reminder: true });
   const feed = handlers.get('session/event');
   assert.equal(typeof feed, 'function', '应订阅 session/event');
   const session = { id: 's1', header: {} };
+  const injected = { type: 'user/message', data: { source: { kind: 'time-context' } } };
   const assistant = step => ({
     type: 'assistant/message',
     data: { step, message: { content: [{ type: 'tool-call', id: 'c' + step, name: 'read' }] } },
   });
   const readText = () =>
     registered[0].text({ agent: { options: {}, session: { id: 's1', header: {} } } });
-  feed(session, { type: 'user/message', data: {} });
+  const base = readText();
+  feed(session, { type: 'turn/start', data: { turn: 1 } });
+  assert.equal(readText(), base, '回合开始无提醒');
   feed(session, assistant(1));
+  assert.equal(readText(), base, '第 1 步不满阈值');
   feed(session, assistant(2));
-  const midTurn = readText();
-  assert.ok(!midTurn.includes('连续 2 次'), '回合内即使违规也不改系统段');
+  const withNote = readText();
+  assert.ok(withNote.includes('连续 2 次'), '第 2 步当回合就应出现提醒');
   feed(session, assistant(3));
-  assert.equal(readText(), midTurn, '同一回合内 section 文本必须恒定');
-  feed(session, { type: 'user/message', data: {} });
-  assert.ok(readText().includes('连续 3 次'), '下一回合开始才带上一回合累计的提醒');
-  feed(session, { type: 'user/message', data: {} });
-  assert.ok(!readText().includes('连续'), '再下一回合（上一回合有正文/清零后）提醒消失');
+  assert.equal(readText(), withNote, '同一回合内 streak 再涨也不再改文本');
+  feed(session, injected);
+  assert.equal(readText(), withNote, '注入消息不得重置');
+  feed(session, { type: 'turn/start', data: { turn: 1 } });
+  assert.equal(readText(), withNote, '同一回合号重复到达不得把这次变化还回去');
+  feed(session, { type: 'turn/start', data: { turn: 2 } });
+  assert.equal(readText(), base, '新回合回到基础文案');
+});
+
+check('注册：一个回合内 section 文本最多变一次（变化次数上界）', () => {
+  const { ctx, handlers, registered } = makeCtx();
+  apply(ctx, { reminder: true });
+  const feed = handlers.get('session/event');
+  const session = { id: 's9', header: {} };
+  const readText = () =>
+    registered[0].text({ agent: { options: {}, session: { id: 's9', header: {} } } });
+  const seen = [readText()];
+  const snap = () => seen.push(readText());
+  feed(session, { type: 'turn/start', data: { turn: 1 } });
+  snap();
+  for (const step of [1, 2, 3, 4, 5]) {
+    feed(session, {
+      type: 'assistant/message',
+      data: { step, message: { content: [{ type: 'tool-call', id: 'c' + step, name: 'read' }] } },
+    });
+    snap(); // 每步组装一次
+    snap(); // 同一步可能被组装多次（多个 scope）
+  }
+  let changes = 0;
+  for (let i = 1; i < seen.length; i += 1) if (seen[i] !== seen[i - 1]) changes += 1;
+  assert.equal(changes, 1, `本回合应恰好变一次，实际 ${changes} 次`);
+  const firstChange = seen.findIndex((value, i) => i > 0 && value !== seen[i - 1]);
+  assert.ok(firstChange > 0, '应能定位到唯一那次变化');
+  for (let i = firstChange; i < seen.length; i += 1) {
+    assert.equal(seen[i], seen[firstChange], '变过之后到回合结束都保持一致');
+  }
+});
+
+check('注册：reminder:false 时 section 全程静态（默认关的兜底）', () => {
+  const { ctx, handlers, registered } = makeCtx();
+  apply(ctx, { reminder: false });
+  const feed = handlers.get('session/event');
+  const session = { id: 's1', header: {} };
+  const readText = () =>
+    registered[0].text({ agent: { options: {}, session: { id: 's1', header: {} } } });
+  const base = readText();
+  feed(session, { type: 'turn/start', data: { turn: 1 } });
+  for (const step of [1, 2, 3]) {
+    feed(session, {
+      type: 'assistant/message',
+      data: { step, message: { content: [{ type: 'tool-call', id: 'c' + step, name: 'read' }] } },
+    });
+    assert.equal(readText(), base, `第 ${step} 步后应保持基础文案`);
+  }
 });
 
 check('注册：子代理默认拿到空串（由 renderPrompt 整段丢弃，零 token）', () => {
@@ -358,11 +466,11 @@ check('注册：子代理默认拿到空串（由 renderPrompt 整段丢弃，�
 
 // ------------------------------------------------ 提醒只在系统段（不投递会话）
 
-check('提醒：违规只在下一回合的 section 里追加，不往会话投递任何消息', () => {
+check('提醒：本回合内追加，且不往会话投递任何消息', () => {
   const { ctx, handlers, registered } = makeCtx();
-  apply(ctx, {});
+  apply(ctx, { reminder: true });
   const feed = handlers.get('session/event');
-  feed({ id: 's1', header: {} }, { type: 'user/message', data: {} });
+  feed({ id: 's1', header: {} }, { type: 'turn/start', data: { turn: 1 } });
   for (const step of [1, 2, 3]) {
     feed({ id: 's1', header: {} }, {
       type: 'assistant/message',
@@ -375,13 +483,16 @@ check('提醒：违规只在下一回合的 section 里追加，不往会话投�
     session: { id: 's1', header: {} },
     inbox: { prepend(target, message) { calls.push({ target, message }); } },
   };
-  const before = registered[0].text({ agent });
-  assert.ok(!before.includes('连续'), '回合内不拼提醒，保持系统段恒定');
-  feed({ id: 's1', header: {} }, { type: 'user/message', data: {} });
   const text = registered[0].text({ agent });
-  assert.ok(text.includes('连续 3 次'), '下一回合系统段应带上一回合累计的提醒');
+  assert.ok(text.includes('连续 3 次'), '本回合的 section 应带当前累计的提醒');
+  assert.equal(registered[0].text({ agent }), text, '同一回合再组装仍是同一句');
   assert.equal(calls.length, 0, '不得往会话投递任何消息（用户否决投递形态）');
   assert.ok(!text.includes('通道分工'), '通道分工段已删除');
+});
+
+check('提醒拼接：textWithNote 空串原样返回，非空追加在末尾', () => {
+  assert.equal(textWithNote('base', ''), 'base');
+  assert.equal(textWithNote('base', 'note'), 'base\n\nnote');
 });
 
 check('提醒：阈值 2 起步，文案点名「下一条输出必须是判断句」', () => {

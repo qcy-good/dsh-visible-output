@@ -1,3 +1,18 @@
+## v0.2.18（2026-12-11，`_24`）
+
+- **违规提醒改为「回合内最多变一次」**。v0.2.13 每步实时读 streak，系统提示词在回合内反复变化，是「回合中断」的嫌疑源；v0.2.16 改成回合开始快照后不再抖，但提醒被推到下一回合、纠正不了当下。v0.2.18 取折中：台账新增 `turnNotes`，首次达到阈值（连续 2 步无正文）时生成提醒并记住，之后整个回合原样复用——**每回合恰好最多一次文本变化**，既能在当回合纠偏，又不会回到每步都变。移除 `turnSnapshots` / `turnStreak`。
+- **回合边界双信号**：新增导出 `turnNumberOf`，`newTurn(sessionId, turnNumber)` 同时接受 `turn/start` 的回合号与真用户消息；同一回合号重复到达（重试、重放）直接忽略，避免把本回合已用掉的那一次变化「还回去」。
+- **配置**：代码层 `reminder` 仍缺省 `false`（配置缺失时不强推），随包 `cordis.patch.yml` 显式写 `reminder: true`，安装后默认开启；关掉即恢复全程静态。
+- **selftest 40 → 46 条**：新增「每回合最多一次变化」的变化次数上界断言、回合号防重放、同回合提醒复用、`reminder:false` 全程静态、`textWithNote` 拼接。
+- **验证**：`node --check`、selftest 46 条全绿、容器 `check-all` 8 组全绿、重挂载后 `list_bundles` 显示 0.2.18。
+
+## v0.2.17（2026-12-11，`_23`）
+
+- **违规提醒默认关闭**（`reminder: false`）。用真实会话日志回放发现：本运行时（DSH 会话 `session.v4.jsonl.zstd`）的 `assistant/message` 只有 `reasoning` + `tool-call`，**没有 `text` 部件**——正文并不落进这段日志。按「有无 text 部件」判断，等于把每一步都算成「没写正文」：260 条实际系统提示词里 180 条带着违规提醒、streak 一路涨到 5，提醒从偶发变成每轮噪音。现在默认只保留引导段落；需要时在 config 里显式 `reminder: true` 打开。
+- **回合边界只看真用户消息**：`newTurn` 改为仅 `event.data.source.kind === 'user'` 时触发（新增导出 `isRealUserTurn`）。注入的 `time-context` / `runtime-context` / `tool-jobs` / `skill-catalog` 不再重置快照——此前它们会在回合中途刷新 streak，导致系统提示词在同一回合内反复变化（实测 turn 31：提醒 5→无→2→无…）。
+- **selftest 40 条全绿**（原 38 条，新增 reminder 默认值、`isRealUserTurn` 注入消息分类各一条）。
+- **验证**：`node selftest.mjs` 40/40；快照 `备份\dsh-visible-output_23`。
+
 ## v0.2.16（2026-12-11，`_22`）
 
 - **违规提醒改为「回合开始快照」。** 原先 `textFor` 每次组装都实时读 `ledger.streak`，同一回合里违规步数上涨会改写 section 文本——每步的系统提示词都不一样。用户反馈此举与 DSH 回合边界互相干扰（回合中途提示词变化被当成新上下文、触发「上轮未完成」式中断）。改为：`user/message` 到来时先把当时的 streak 存进 `turnSnapshots`，再清零台账；`textFor` 只读快照。效果：整个回合 section 文本恒定，提醒在**下一回合开始**出现一次（语义仍是「上一回合结束时累计 ≥2 步无正文」）。

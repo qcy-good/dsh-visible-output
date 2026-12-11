@@ -7,6 +7,10 @@
 #   subagentText  wording for delegated subagents; empty (default) registers nothing
 #                 for them, because their reader is the parent agent, not a human
 #   order         section order inside the system prompt (default 10400)
+#   reminder      violation reminder; the shipped value is true (code fallback: false).
+#                 When on, the section text changes at most ONCE per turn: after two
+#                 consecutive tool steps with no visible text, the reminder is appended
+#                 and then kept constant until the turn ends.
 - insert:
     - id: dsh-visible-output
       name: dsh-visible-output
@@ -16,3 +20,4 @@
         text: ''
         subagentText: ''
         order: 10400
+        reminder: true

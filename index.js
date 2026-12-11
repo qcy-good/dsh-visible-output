@@ -64,7 +64,7 @@ function pick(value, choices, fallback) {
 /**
  * 归一化插件配置。
  * @param {unknown} input - cordis.patch.yml 里的 config。
- * @returns {{enabled: boolean, language: 'zh'|'en', text: string, subagentText: string, order: number}}
+ * @returns {{enabled: boolean, language: 'zh'|'en', text: string, subagentText: string, order: number, reminder: boolean}}
  */
 export function resolveConfig(input) {
   const config = input !== null && typeof input === 'object' ? input : {}
@@ -76,7 +76,41 @@ export function resolveConfig(input) {
     // 子代理默认不带文案：读者是父代理，不是人。
     subagentText: typeof config.subagentText === 'string' ? config.subagentText.trim() : '',
     order: Number.isFinite(order) && order >= 0 ? order : DEFAULT_ORDER,
+    // 违规提醒开关。代码缺省 false（配置缺失时不开，避免把不确定的判定强加给新装用户）；
+    // 随包 cordis.patch.yml 显式写 true，所以安装后默认开启。开启后的文本变化由
+    // 台账的「每回合最多一次」守住（见 textFor 与 createVisibleLedger）。
+    reminder: config.reminder === undefined ? false : Boolean(config.reminder),
   }
+}
+
+/**
+ * 这条事件是不是「用户真正开启了一轮」。
+ *
+ * DSH 会在回合中途注入各类 `user/message`（`time-context`、`runtime-context`、
+ * `tool-jobs`、`skill-catalog` 等），它们的 source.kind 不是 `user`。若把它们也当作
+ * 新回合，插件就会在回合中途刷新 streak 快照，导致系统提示词在同一回合内反复变化——
+ * 正是 0.2.16 想消除、却没消掉的抖动。
+ * @param {{type?: string, data?: {source?: {kind?: string}}}} event - 会话事件。
+ * @returns {boolean}
+ */
+export function isRealUserTurn(event) {
+  if (!event || event.type !== 'user/message') return false
+  return /* 真用户输入 */ event.data?.source?.kind === 'user'
+}
+
+/**
+ * `turn/start` 自带的回合号；不是该事件或回合号非法时返回 null。
+ *
+ * 为什么还要认 `turn/start`：真实会话日志里它紧跟用户消息出现（每个回合一次），
+ * 但某些入口（导入会话、API 调用）的 `user/message` 可能没有 `source.kind`。
+ * 两个信号一起用，回合边界才不依赖单一字段；重复到达的同号事件由台账忽略。
+ * @param {{type?: string, data?: {turn?: unknown}}} event - 会话事件。
+ * @returns {number|null}
+ */
+export function turnNumberOf(event) {
+  if (!event || event.type !== 'turn/start') return null
+  const turn = event.data?.turn
+  return Number.isSafeInteger(turn) ? turn : null
 }
 
 /**
@@ -107,15 +141,25 @@ export function reminderFor(streak, language) {
 }
 
 /**
- * 把提醒拼到 section 文本末尾；空提醒原样返回。
+ * 把一段已生成的提醒拼到 section 文本末尾；空串原样返回。
+ * @param {string} base - 正常文案。
+ * @param {string} note - `reminderFor` 的结果，或空串。
+ * @returns {string}
+ */
+export function textWithNote(base, note) {
+  return note === '' ? base : base + '\n\n' + note
+}
+
+/**
+ * 按 streak 直接拼提醒（不经过「每回合一次」的节流）。
+ * 只给断言与外部复算用；`apply` 的 `textFor` 走 `ledger.noteForTurn` + `textWithNote`。
  * @param {string} base - 正常文案。
  * @param {number} streak - 当前会话连续无正文步数。
  * @param {'zh'|'en'} language - 文案语言。
  * @returns {string}
  */
 export function textWithReminder(base, streak, language) {
-  const note = reminderFor(streak, language)
-  return note === '' ? base : base + '\n\n' + note
+  return textWithNote(base, reminderFor(streak, language))
 }
 
 /**
@@ -137,18 +181,31 @@ export function hasVisibleText(content) {
  * 只能靠复刻算法当测试，那等于没测。这里只做纯计算，事件形态由 apply 的订阅喂进来。
  * 事件形态来自会话日志实测：`assistant/message` 的 `data.message.content` 是部件数组，
  * 部件 `type` 为 `reasoning` / `text` / `tool-call` 之一。
- * @returns {{noteMessage: (sessionId: string, step: number, content: unknown) => void, newTurn: (sessionId: string) => void, streak: (sessionId: string) => number, forget: (sessionId: string) => void}}
+ *
+ * v0.2.18 起多一格状态：`turnNotes` 记「本回合已经用掉的那一次文本变化」。提醒因此能在
+ * 回合中途出现（v0.2.16 要等下一回合，纠正不了当下），但每回合最多变一次（v0.2.13 是
+ * 每步都变，正是「回合中断」的嫌疑源）。两个版本各站一头，这里取折中。
+ * @returns {{
+ *   noteMessage: (sessionId: string, step: number, content: unknown) => void,
+ *   newTurn: (sessionId: string, turnNumber?: number) => boolean,
+ *   streak: (sessionId: string) => number,
+ *   noteForTurn: (sessionId: string, streak: number, language: 'zh'|'en') => string,
+ *   forget: (sessionId: string) => void,
+ * }}
  */
 export function createVisibleLedger() {
   /** sessionId -> 连续无正文步数 */
   const streaks = new Map()
   /** sessionId -> 最近计入的 step（同一 step 的重试消息只算一次） */
   const lastSteps = new Map()
-  /** sessionId -> 回合开始时的 streak 快照：section 文本在整个回合内保持不变 */
-  const turnSnapshots = new Map()
+  /** sessionId -> 本回合已发出的提醒（有值即表示这一回合的「一次变化」用掉了） */
+  const turnNotes = new Map()
+  /** sessionId -> 最近一次 turn/start 的回合号（重复的重试事件不重置回合） */
+  const turnNumbers = new Map()
   const clear = key => {
     streaks.delete(key)
     lastSteps.delete(key)
+    turnNotes.delete(key)
   }
   return {
     noteMessage(sessionId, step, content) {
@@ -166,24 +223,48 @@ export function createVisibleLedger() {
       lastSteps.set(key, step)
       streaks.set(key, (streaks.get(key) || 0) + 1)
     },
-    newTurn(sessionId) {
+    /**
+     * 开启新回合。`turnNumber` 是 `turn/start` 自带的回合号；同一回合号重复到达
+     * （重试、重放）时直接忽略，避免把本回合已用掉的那一次变化又还回去。
+     * @param {string} sessionId - 会话 id。
+     * @param {number} [turnNumber] - `turn/start` 的回合号；真用户消息不带。
+     * @returns {boolean} 这次调用是否真的重置了回合。
+     */
+    newTurn(sessionId, turnNumber) {
       const key = String(sessionId || '')
-      if (key === '') return
-      // 先拍快照再清零：这一回合的 section 文本用「上一回合结束时」的违规步数，
-      // 回合内 streak 继续累计但不反映到提示词，避免每步改写 system 段。
-      turnSnapshots.set(key, streaks.get(key) || 0)
+      if (key === '') return false
+      if (Number.isSafeInteger(turnNumber)) {
+        if (turnNumbers.get(key) === turnNumber) return false
+        turnNumbers.set(key, turnNumber)
+      }
       clear(key)
+      return true
     },
     streak(sessionId) {
       return streaks.get(String(sessionId || '')) || 0
     },
-    turnStreak(sessionId) {
-      return turnSnapshots.get(String(sessionId || '')) || 0
+    /**
+     * 本回合要拼的提醒：首次达到阈值时生成并记住它，之后整个回合原样返回。
+     * 未达阈值返回空串、且不占名额——所以「违规两步、随即合规」不会留下提醒。
+     * @param {string} sessionId - 会话 id。
+     * @param {number} streak - 当前连续无正文步数。
+     * @param {'zh'|'en'} language - 文案语言。
+     * @returns {string}
+     */
+    noteForTurn(sessionId, streak, language) {
+      const key = String(sessionId || '')
+      if (key === '') return ''
+      const stored = turnNotes.get(key)
+      if (stored !== undefined) return stored
+      const note = reminderFor(streak, language)
+      if (note === '') return ''
+      turnNotes.set(key, note)
+      return note
     },
     forget(sessionId) {
       const key = String(sessionId || '')
       clear(key)
-      turnSnapshots.delete(key)
+      turnNumbers.delete(key)
     },
   }
 }
@@ -224,6 +305,7 @@ export function apply(ctx, rawConfig) {
   /**
    * 只订阅、不改历史：事件用于累计「连续无正文」的步数，提醒在下一次组装 section
    * 时注入。assistant/message 的 content 是部件数组，text 部件为空就说明这一步没写字。
+   * 回合边界同时认 `turn/start`（带回合号，可靠）与真用户消息（兜底）。
    */
   const ledger = createVisibleLedger()
   ctx.on('session/event', (session, event) => {
@@ -231,8 +313,11 @@ export function apply(ctx, rawConfig) {
     if (!sid || !event) return
     // 子代理的步骤不计：它们的读者是父代理，且我们的 section 默认不给它们文案。
     if (session.header && session.header.origin === 'subagent') return
-    if (event.type === 'user/message') {
-      ledger.newTurn(sid)
+    // 回合边界有两个信号：`turn/start` 的回合号变化，或真用户消息。注入的
+    // time-context 等不算新回合；同一回合号重复到达（重试）也不重置——否则本回合
+    // 已经用掉的那一次文本变化会被「还回去」，同一回合可能变两次。
+    if (event.type === 'turn/start' || isRealUserTurn(event)) {
+      ledger.newTurn(sid, turnNumberOf(event))
       return
     }
     if (event.type === 'assistant/message') {
@@ -248,10 +333,12 @@ export function apply(ctx, rawConfig) {
     if (isSubagentAssembly(context)) return config.subagentText
     const agent = context && context.agent
     const sid = agent && agent.session && agent.session.id
-    // 只读回合开始时的快照：同一回合内 section 文本恒定，不会每步改写系统提示词。
-    const streak = sid ? ledger.turnStreak(sid) : 0
+    if (!config.reminder || !sid) return text
+    // 每回合最多变一次：第一次达到阈值时生成提醒，之后整回合复用同一串文本。
+    // 这样既有回合内纠偏（v0.2.16 要等下一回合），又不会像 v0.2.13 那样每步都变。
+    const note = ledger.noteForTurn(sid, ledger.streak(sid), config.language)
     // 提醒只在系统段追加：不投递会话消息、不占用队列，模型每次调用前都能看到。
-    return textWithReminder(text, streak, config.language)
+    return textWithNote(text, note)
   }
   ctx.effect(
     () =>
